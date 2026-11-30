@@ -28,7 +28,6 @@ source = 100e3 * np.exp(-(((np.arange(timeSteps) - 30) / 10) ** 2))
 
 P = simFDTD("CreateSimulation")
 simFDTD("SetConst", P, np.single([0, delX, delT]), np.int32([timeSteps, Nx, Ny, Nz, 0]))
-simFDTD("SetSource", P, np.single(source))
 for flag, values in [(1, sigma), (2, sigma), (3, sigma), (4, eps), (5, eps), (6, eps)]:
     simFDTD("UpdateMaterial", P, np.int32(flag), np.single(values.flatten(order="F")))
 simFDTD("ReadySimulation", P)
@@ -91,12 +90,15 @@ for n in range(timeSteps):
     simFDTD("UpdateH_All", P)
     Hx_new, Hy_new, Hz_new = read(4), read(5), read(6)  # H^{n+1/2}
     simFDTD("UpdateE_All", P)
-    simFDTD("AddCurrents", P, np.int32([n, 1]), np.int32([i0, i1, j0, j0, k0, k0]))
+    Jx_source = np.zeros((Nx, Ny, Nz))
+    Jx_source[i0 : i1 + 1, j0, k0] = source[n] / delX**2
+    simFDTD(
+        "AddCurrents", P, np.int32(1), np.int32([i0, i1, j0, j0, k0, k0]),
+        np.single(Jx_source[i0 : i1 + 1, j0, k0]),
+    )
     Ex_new, Ey_new, Ez_new = read(1), read(2), read(3)  # E^{n+1}
 
     Ex_mean, Ey_mean, Ez_mean = (Ex_old + Ex_new) / 2, (Ey_old + Ey_new) / 2, (Ez_old + Ez_new) / 2
-    Jx_source = np.zeros((Nx, Ny, Nz))
-    Jx_source[i0 : i1 + 1, j0, k0] = source[n] / delX**2
 
     gauss.append(magnetic_gauss(Hx_new, Hy_new, Hz_new))
     continuity.append(

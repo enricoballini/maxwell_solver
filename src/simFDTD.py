@@ -22,13 +22,11 @@ for _name, _nptr in [
     ("updateh_pml", 1),
     ("updatecuda", 1),
     ("initfield", 1),
-    ("addcurrents", 3),
+    ("addcurrents", 4),
     ("readysimulation", 1),
     ("resetfieldall", 1),
     ("setpml", 3),
     ("setconst", 3),
-    ("setsource", 2),
-    ("updatesource", 2),
     ("setantennalocations", 2),
     ("createmu", 4),
     ("updatematerial", 3),
@@ -93,11 +91,24 @@ def simFDTD(*prhs):
         # field arrays are already initialized.
         _lib.simFDTD_initfield(sim)
     elif op == "addcurrents":
-        if nrhs < 4:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "time and indices required.")
-        time = _data(prhs[2])
+        if nrhs < 5:
+            _mexErrMsgIdAndTxt(
+                "simFDTD:InvalidInput",
+                "component, indices and current density required.",
+            )
+        component = _data(prhs[2])
         ind = _data(prhs[3])
-        _lib.simFDTD_addcurrents(sim, time.ctypes.data, ind.ctypes.data)
+        current_density = _data(prhs[4])
+        if current_density.dtype != np.single or current_density.size != np.prod(
+            ind[1::2] - ind[::2] + 1
+        ):
+            _mexErrMsgIdAndTxt(
+                "simFDTD:InvalidInput",
+                "current density: one single value per edge of the box.",
+            )
+        _lib.simFDTD_addcurrents(
+            sim, component.ctypes.data, ind.ctypes.data, current_density.ctypes.data
+        )
     elif op == "readysimulation":
         _lib.simFDTD_readysimulation(sim)
     elif op == "resetfieldall":
@@ -116,15 +127,6 @@ def simFDTD(*prhs):
         TopfreqRes = _data(prhs[2])
         TopTimeDim = _data(prhs[3])
         _lib.simFDTD_setconst(sim, TopfreqRes.ctypes.data, TopTimeDim.ctypes.data)
-    elif op == "setsource":
-        if nrhs < 3:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "SourceIn required.")
-        SourceIn = _data(prhs[2])
-        if nrhs > 3:
-            print("Update Source Mode!")
-            _lib.simFDTD_updatesource(sim, SourceIn.ctypes.data)
-        else:
-            _lib.simFDTD_setsource(sim, SourceIn.ctypes.data)
     elif op == "setantennalocations":
         if nrhs < 3:
             _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "Locations required.")

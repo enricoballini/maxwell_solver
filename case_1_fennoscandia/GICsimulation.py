@@ -54,7 +54,7 @@ t0 = 5  #
 FWHM = 10  #
 sigma = FWHM / 4 / 2.355
 dt = delT
-t = np.arange(0, 100, dt)  # 0:dt:100
+t = np.arange(0, 100, dt) + dt / 2  # t_{n+1/2}, the times of J
 
 g = Amax * np.exp(-((t - t0) ** 2) / (2 * sigma**2))
 
@@ -71,7 +71,6 @@ constSim.timeSteps = timeSteps
 
 constSim.Dim = [230, 260, 30]
 numAnts = 0
-constSim.source = g[0:timeSteps]
 ####save path
 flag_plot = 1
 
@@ -119,7 +118,6 @@ np.savez(
 P = simFDTD("CreateSimulation")
 simFDTD("SetPML", P, TypeInt([pml_size, 1]), TypeReal([0.08]))
 simFDTD("SetConst", P, TypeReal(freqRes), TypeInt(TimeDim))
-simFDTD("SetSource", P, TypeReal(constSim.source))
 
 
 simFDTD("UpdateMaterial", P, TypeInt(1), TypeReal(sigma_sx.flatten(order="F")))
@@ -142,7 +140,18 @@ for i in range(0, timeSteps):
     simFDTD("UpdateH_PML", P)
     simFDTD("UpdateE_All", P)
     simFDTD("UpdateE_PML", P)
-    simFDTD("AddCurrents", P, TypeInt([i, 1]), TypeInt(current_indices))
+    simFDTD(
+        "AddCurrents",
+        P,
+        TypeInt(1),
+        TypeInt(current_indices),
+        TypeReal(
+            np.full(
+                np.subtract(current_indices[1::2], current_indices[::2]) + 1,
+                g[i] / delX**2,  # A/m^2
+            )
+        ),
+    )
 
     if np.mod(i, 1000) == 0:
         print(f"step {i}/{timeSteps}, elapsed {time.time() - tic:.1f} s", flush=True)

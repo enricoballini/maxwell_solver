@@ -87,7 +87,7 @@ def create_ground_conductivity(cell_size, grid_shape, pml_size):
 
 def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
     return current_peak * np.exp(
-        -((np.arange(step_count) * time_step - current_peak_time) ** 2)
+        -(((np.arange(step_count) + 0.5) * time_step - current_peak_time) ** 2)  # at t_{n+1/2}
         / (2 * (current_fwhm / 4 / 2.355) ** 2)
     )
 
@@ -127,7 +127,6 @@ if __name__ == "__main__":
         TypeReal([config.center_frequency, config.cell_size, config.time_step]),
         TypeInt([config.step_count, *config.grid_shape, config.antenna_count]),
     )
-    simFDTD("SetSource", P, TypeReal(source_current))
 
     simFDTD(
         "UpdateMaterial", P, TypeInt(1), TypeReal(sigma_horizontal.flatten(order="F"))
@@ -156,8 +155,14 @@ if __name__ == "__main__":
         simFDTD(
             "AddCurrents",
             P,
-            TypeInt([i, config.current_polarization]),
+            TypeInt(config.current_polarization),
             TypeInt(config.current_indices),
+            TypeReal(
+                np.full(
+                    np.subtract(config.current_indices[1::2], config.current_indices[::2]) + 1,
+                    source_current[i] / config.cell_size**2,  # A/m^2
+                )
+            ),
         )
 
         if np.mod(i, config.progress_interval) == 0:

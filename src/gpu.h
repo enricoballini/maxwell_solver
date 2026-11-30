@@ -29,10 +29,12 @@ __global__ void GPU_updateH_Full(T *__restrict__ Hx, T *__restrict__ Hy, T *__re
     }
 }
 
+// E = E - Cexh * delX * J on the edges of one component in the box [i0,i1] x [j0,j1] x [k0,k1];
+// current_density_GPU: J (A/m^2) at n+1/2, one value per edge of the box, i fastest
 template <typename T>
-__global__ void AddSource_GPU_3D_1DThread(T *__restrict__ E_GPU, const T *__restrict__ Cexe_GPU, const T *__restrict__ Cexh_GPU, const T delX, const size_t Imax, const size_t Jmax, const size_t Kmax,
+__global__ void AddSource_GPU_3D_1DThread(T *__restrict__ E_GPU, const T *__restrict__ Cexh_GPU, const T *__restrict__ current_density_GPU, const T delX, const size_t Imax, const size_t Jmax, const size_t Kmax,
                                           const size_t i0, const size_t i1, const size_t j0, const size_t j1,
-                                          const size_t k0, const size_t k1, const T source)
+                                          const size_t k0, const size_t k1)
 {
     if ((i1 < i0) || (j1 < j0) || (k1 < k0))
         return;
@@ -52,8 +54,7 @@ __global__ void AddSource_GPU_3D_1DThread(T *__restrict__ E_GPU, const T *__rest
         if ((i < Imax) && (j < Jmax) && (k < Kmax))
         {
             const size_t index = i + j * Imax + k * Imax * Jmax;
-            E_GPU[index] = E_GPU[index] - Cexh_GPU[index] * source * delX / delX / delX; ///*0.5*(1-cos(2*CUDART_PI_F*i/ni));
-            /// E_GPU[index] = - source ;
+            E_GPU[index] = E_GPU[index] - Cexh_GPU[index] * delX * current_density_GPU[tid];
         }
     }
 }

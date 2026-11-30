@@ -15,7 +15,7 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs("results/figures", exist_ok=True)
 
 source = np.load("results/source.npz")
-t = np.arange(len(source["g"])) * source["dt"]
+t = (np.arange(len(source["g"])) + 0.5) * source["dt"]
 plt.figure()
 plt.plot(t, source["g"] / 1e3, linewidth=2)
 plt.xlabel("Time (s)")

@@ -30,7 +30,7 @@ domain_cells = (extend_dimX - 1, extend_dimY - 1, extend_dimZ - 1)
 Amax = 100e3  # 100 kA
 t0 = 5
 FWHM = 10
-source = Amax * np.exp(-((np.arange(timeSteps) * delT - t0) ** 2) / (2 * (FWHM / 4 / 2.355) ** 2))
+source = Amax * np.exp(-(((np.arange(timeSteps) + 0.5) * delT - t0) ** 2) / (2 * (FWHM / 4 / 2.355) ** 2))  # at t_{n+1/2}
 np.savez("results/source.npz", dt=delT, g=source)
 
 with h5py.File("data/250x280gem.h5") as soil_file:
@@ -110,7 +110,7 @@ scene.add(
     )
 )
 scene.add(gprMax.GeometryObjectsRead(p1=(0, 0, 0), geofile="results/geometry.h5", material_database="geometry_materials"))
-# gprMax samples a dipole at (n + 1/2) delT: shifted so that step n carries source[n], as in case_4
+# gprMax samples a dipole at (n + 1/2) delT, the times of source: step n carries source[n], as in case_4
 scene.add(
     gprMax.Waveform(
         wave_type="user",

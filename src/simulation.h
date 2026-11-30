@@ -153,35 +153,42 @@ public:
     std::fill(sigma_sz, sigma_sz + IJK_Size, 0.0);
   }
 
-  void addCurrents(int *time, int *ind)
+  // Current density J (A/m^2) at n+1/2 on the edges of one component in the box
+  // ind = [i0, i1, j0, j1, k0, k1] (inclusive): one value per edge of the box, i fastest
+  void addCurrents(int *component, int *ind, real *current_density)
   {
-    int i = time[0];
-    int mode = time[1]; // polarization, 1 for x, 2 for y, 3 for z
+    int mode = component[0]; // 1 for x, 2 for y, 3 for z
     int i0 = ind[0];
     int i1 = ind[1];
     int j0 = ind[2];
     int j1 = ind[3];
     int k0 = ind[4];
     int k1 = ind[5];
-    size_t total = (i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1);
+    if (i0 < 0 || j0 < 0 || k0 < 0 || i1 < i0 || j1 < j0 || k1 < k0 ||
+        i1 >= (int)Imax || j1 >= (int)Jmax || k1 >= (int)Kmax)
+      mexErrMsgIdAndTxt("simFDTD:InvalidInput", "AddCurrents: box not inside the grid.");
+    size_t total = (size_t)(i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1);
     size_t numBlocks = (total + NumThreads - 1) / NumThreads;
+    cudaMemcpyAsync(current_density_GPU, current_density, total * real_size,
+                    cudaMemcpyHostToDevice, stream);
+    cudaStreamSynchronize(stream); // the caller may overwrite current_density on return
     if (mode == 1)
     {
       AddSource_GPU_3D_1DThread<<<numBlocks, NumThreads, 0, stream>>>(
-          Ex_GPU, Cexe_GPU, Cexh_GPU, delX, Imax, Jmax, Kmax,
-          i0, i1, j0, j1, k0, k1, source[i]);
+          Ex_GPU, Cexh_GPU, current_density_GPU, delX, Imax, Jmax, Kmax,
+          i0, i1, j0, j1, k0, k1);
     }
     else if (mode == 2)
     {
       AddSource_GPU_3D_1DThread<<<numBlocks, NumThreads, 0, stream>>>(
-          Ey_GPU, Ceye_GPU, Ceyh_GPU, delX, Imax, Jmax, Kmax,
-          i0, i1, j0, j1, k0, k1, source[i]);
+          Ey_GPU, Ceyh_GPU, current_density_GPU, delX, Imax, Jmax, Kmax,
+          i0, i1, j0, j1, k0, k1);
     }
     else if (mode == 3)
     {
       AddSource_GPU_3D_1DThread<<<numBlocks, NumThreads, 0, stream>>>(
-          Ez_GPU, Ceze_GPU, Cezh_GPU, delX, Imax, Jmax, Kmax,
-          i0, i1, j0, j1, k0, k1, source[i]);
+          Ez_GPU, Cezh_GPU, current_density_GPU, delX, Imax, Jmax, Kmax,
+          i0, i1, j0, j1, k0, k1);
     }
   }
 
@@ -762,6 +769,8 @@ public:
 
     cudaMalloc((void **)&psi_Hzy_GPU, 2 * size_y * real_size);
     cudaMemsetAsync(psi_Hzy_GPU, 0, 2 * size_y * real_size, stream);
+
+    cudaMalloc((void **)&current_density_GPU, IJK_Size * real_size);
   }
 
   void setAntennaLocations(int *locations)
@@ -785,35 +794,6 @@ public:
 
     init_antenna = 1;
   }
-  void setSource(real *SourceIn)
-  {
-    if (init_source == 1)
-    {
-      printf("Source is already initialized\n");
-      return;
-    }
-    init_source = 1;
-    cudaMallocHost(&source, max_TimeSteps * real_size);
-    for (size_t i = 0; i < max_TimeSteps; i++)
-      source[i] = SourceIn[i];
-    cudaMalloc((void **)&source_GPU, max_TimeSteps * real_size);
-    cudaMemcpyAsync(source_GPU, source, max_TimeSteps * real_size,
-                    cudaMemcpyHostToDevice, stream);
-  }
-
-  void updateSource(real *SourceIn)
-  {
-    if (init_source == 0)
-    {
-      printf("Source is not initialized\n");
-      return;
-    }
-    for (size_t i = 0; i < max_TimeSteps; i++)
-      source[i] = SourceIn[i];
-    cudaMemcpyAsync(source_GPU, source, max_TimeSteps * real_size,
-                    cudaMemcpyHostToDevice, stream);
-  }
-
   void updateCuda()
   {
     for (size_t i = 0; i < IJK_Size; i++)
@@ -878,13 +858,9 @@ public:
       delete[] coax_ind;
       delete[] PosCoax;
     }
-    if (init_source == 1)
-    {
-      cudaFreeHost(source);
-      cudaFree(source_GPU);
-    }
     if (init_field == 1)
     {
+      cudaFree(current_density_GPU);
       cudaFreeHost(Ex);
       cudaFreeHost(Ey);
       cudaFreeHost(Ez);
@@ -991,7 +967,6 @@ private:
 
   int init_const = 0;
   int init_antenna = 0;
-  int init_source = 0;
   int init_field = 0;
   int init_readysimulation = 0;
   int init_mu = 0;
@@ -1058,9 +1033,8 @@ private:
   real *Chye_GPU;
   real *Chze_GPU;
 
-  // Source
-  real *source;
-  real *source_GPU;
+  // Source: J of the last addCurrents call, room for a box as large as the grid
+  real *current_density_GPU;
 
   // freqRes
   real fctr;

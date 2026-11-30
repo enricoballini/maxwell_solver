@@ -72,11 +72,15 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
         }
         else if (strcmp(op, "addcurrents") == 0)
         {
-            if (nrhs < 4)
-                mexErrMsgIdAndTxt("simFDTD:InvalidInput", "time and indices required.");
-            int *time = (int *)mxGetPr(prhs[2]);
+            if (nrhs < 5)
+                mexErrMsgIdAndTxt("simFDTD:InvalidInput", "component, indices and current density required.");
+            int *component = (int *)mxGetPr(prhs[2]);
             int *ind = (int *)mxGetPr(prhs[3]);
-            sim->addCurrents(time, ind);
+            size_t edges = (size_t)(ind[1] - ind[0] + 1) * (ind[3] - ind[2] + 1) * (ind[5] - ind[4] + 1);
+            if (!mxIsSingle(prhs[4]) || mxGetNumberOfElements(prhs[4]) != edges)
+                mexErrMsgIdAndTxt("simFDTD:InvalidInput", "current density: one single value per edge of the box.");
+            float *current_density = (float *)mxGetData(prhs[4]);
+            sim->addCurrents(component, ind, current_density);
         }
         else if (strcmp(op, "readysimulation") == 0)
         {
@@ -101,21 +105,6 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
             float *TopfreqRes = (float *)mxGetPr(prhs[2]);
             int *TopTimeDim = (int *)mxGetPr(prhs[3]);
             sim->setConst(TopfreqRes, TopTimeDim);
-        }
-        else if (strcmp(op, "setsource") == 0)
-        {
-            if (nrhs < 3)
-                mexErrMsgIdAndTxt("simFDTD:InvalidInput", "SourceIn required.");
-            float *SourceIn = (float *)mxGetPr(prhs[2]);
-            if (nrhs > 3)
-            {
-                mexPrintf("Update Source Mode!\n");
-                sim->updateSource(SourceIn);
-            }
-            else
-            {
-                sim->setSource(SourceIn);
-            }
         }
         else if (strcmp(op, "setantennalocations") == 0)
         {

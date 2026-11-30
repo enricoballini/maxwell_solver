@@ -14,13 +14,11 @@ extern "C"
     void simFDTD_updatecuda(void *sim) { ((simulation *)sim)->updateCuda(); }
     // InitField: removed from simFDTD.cu in commit 48b7151; no script calls it
     void simFDTD_initfield(void *sim) { ((simulation *)sim)->initField(); }
-    void simFDTD_addcurrents(void *sim, int *time, int *ind) { ((simulation *)sim)->addCurrents(time, ind); }
+    void simFDTD_addcurrents(void *sim, int *component, int *ind, float *current_density) { ((simulation *)sim)->addCurrents(component, ind, current_density); }
     void simFDTD_readysimulation(void *sim) { ((simulation *)sim)->readySimulation(); }
     void simFDTD_resetfieldall(void *sim) { ((simulation *)sim)->ResetFieldAll(); }
     void simFDTD_setpml(void *sim, int *cellsAndFirstXIndex, float *alphaMax) { ((simulation *)sim)->setPML(cellsAndFirstXIndex, alphaMax); }
     void simFDTD_setconst(void *sim, float *TopfreqRes, int *TopTimeDim) { ((simulation *)sim)->setConst(TopfreqRes, TopTimeDim); }
-    void simFDTD_setsource(void *sim, float *SourceIn) { ((simulation *)sim)->setSource(SourceIn); }
-    void simFDTD_updatesource(void *sim, float *SourceIn) { ((simulation *)sim)->updateSource(SourceIn); }
     void simFDTD_setantennalocations(void *sim, int *Locations) { ((simulation *)sim)->setAntennaLocations(Locations); }
     void simFDTD_createmu(void *sim, float *mu_x, float *mu_y, float *mu_z) { ((simulation *)sim)->createMu(mu_x, mu_y, mu_z); }
     void simFDTD_updatematerial(void *sim, int *flag, float *values) { ((simulation *)sim)->updateMaterial(flag, values); }
