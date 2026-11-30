@@ -25,15 +25,12 @@ for _name, _nptr in [
     ("addcurrents", 3),
     ("readysimulation", 1),
     ("resetfieldall", 1),
-    ("updatee_planewave", 2),
-    ("updateh_planewave", 2),
     ("setpml", 3),
     ("setconst", 3),
     ("setsource", 2),
     ("updatesource", 2),
     ("setantennalocations", 2),
     ("createmu", 4),
-    ("init1d", 3),
     ("updatematerial", 3),
     ("outputant", 2),
     ("outputvis", 3),
@@ -92,9 +89,8 @@ def simFDTD(*prhs):
         _lib.simFDTD_updatecuda(sim)
     elif op == "initfield":
         # Removed from the MEX gateway in commit 48b7151, when ReadySimulation started to call
-        # initField() itself. Kept here so that highfrequency.py runs as highfrequency.m did with
-        # a MEX built before that commit; after ReadySimulation it only prints that the field
-        # arrays are already initialized.
+        # initField() itself. No script calls it; after ReadySimulation it only prints that the
+        # field arrays are already initialized.
         _lib.simFDTD_initfield(sim)
     elif op == "addcurrents":
         if nrhs < 4:
@@ -106,16 +102,6 @@ def simFDTD(*prhs):
         _lib.simFDTD_readysimulation(sim)
     elif op == "resetfieldall":
         _lib.simFDTD_resetfieldall(sim)
-    elif op == "updatee_planewave":
-        if nrhs < 3:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "time required.")
-        time = _data(prhs[2])
-        _lib.simFDTD_updatee_planewave(sim, time.ctypes.data)
-    elif op == "updateh_planewave":
-        if nrhs < 3:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "time required.")
-        time = _data(prhs[2])
-        _lib.simFDTD_updateh_planewave(sim, time.ctypes.data)
     elif op == "setpml":
         if nrhs < 4:
             _mexErrMsgIdAndTxt(
@@ -151,12 +137,6 @@ def simFDTD(*prhs):
         mu_y = _data(prhs[3])
         mu_z = _data(prhs[4])
         _lib.simFDTD_createmu(sim, mu_x.ctypes.data, mu_y.ctypes.data, mu_z.ctypes.data)
-    elif op == "init1d":
-        if nrhs < 4:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "rate and PW_source required.")
-        rate = _data(prhs[2])
-        PW_source = _data(prhs[3])
-        _lib.simFDTD_init1d(sim, rate.ctypes.data, PW_source.ctypes.data)
     elif op == "updatematerial":
         if nrhs < 4:
             _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "flag, values required.")

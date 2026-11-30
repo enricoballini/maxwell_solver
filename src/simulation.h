@@ -28,7 +28,7 @@ constexpr double sigma_max = 5.8e7;
 class simulation
 {
 public:
-  ///////set coaxial paramters
+  // set coaxial paramters
   void createMu(real *mu_x, real *mu_y, real *mu_z)
   {
     if (init_readysimulation != 1)
@@ -71,26 +71,25 @@ public:
     cudaFreeHost(Cz);
   }
 
-  //////Initialize simulation
+  // Constructor: default parameters and CUDA stream
   simulation()
   {
-    init_1D = 0;
     init_mu = 0;
     block_size = 32;
     pml_size = 10;
-    alpha_max = 0.08;
+    alpha_max = 1e-8;
     first_x_index_of_Ex_pml_memory = 1;
     cudaStreamCreate(&stream);
   }
-  ////////////////////PML cells, first x index of the Ex memory in the y- and z-layers, alpha_max; before setConst
+  // PML cells, first x index of the Ex memory in the y- and z-layers, alpha_max; before setConst
   void setPML(int *cellsAndFirstXIndex, real *alphaMax)
   {
     pml_size = cellsAndFirstXIndex[0];
     first_x_index_of_Ex_pml_memory = cellsAndFirstXIndex[1];
     alpha_max = alphaMax[0];
   }
-  ////////////////////PEC on all six boundary faces: curl coefficient 0 on every tangential E edge of a face, so E stays 0
-  ////////////////////there under the field updates and the sources. Also 0 on the unused entries behind the far faces.
+  // PEC on all six boundary faces: curl coefficient 0 on every tangential E edge of a face, so E stays 0
+  // there under the field updates and the sources. Also 0 on the unused entries behind the far faces.
   void zeroCurlCoefficientsOnPECFaces()
   {
     for (size_t k = 0; k < Kmax; k++)
@@ -109,7 +108,7 @@ public:
             Cezh[index] = 0;
         }
   }
-  ////////////////////set constant parameters
+  // set constant parameters
   void setConst(real *freqRes, int *TimeDim)
   {
     if (init_const)
@@ -126,19 +125,10 @@ public:
     Jmax = TimeDim[2];
     Kmax = TimeDim[3];
     numAnt = TimeDim[4];
-    /////////////////////////////////////////////
     // PML thickness in each direction
     IJ_Size = Imax * Jmax;
     IJK_Size = Imax * Jmax * Kmax;
     NumBlocks = (IJK_Size + NumThreads - 1) / NumThreads;
-
-    size_t width = 15;
-    i0 = width;
-    i1 = Imax - width - 1;
-    j0 = width;
-    j1 = Jmax - width - 1;
-    k0 = width;
-    k1 = Kmax - width - 1;
 
     size_x = pml_size * Jmax * Kmax;
     size_y = Imax * pml_size * Kmax;
@@ -163,133 +153,10 @@ public:
     std::fill(sigma_sz, sigma_sz + IJK_Size, 0.0);
   }
 
-  ////Initialize 1D wave propagation
-  void init1D(real *rate, real *PW_source)
-  {
-    init_1D = 1;
-    size_1D = max(max(Imax, Jmax), Kmax);
-    size_t NumBlock_1D = NumThreads;
-    size_t NumGrid_1D = 1;
-    if (size_1D < NumThreads)
-      NumBlock_1D = size_1D;
-    else
-      NumGrid_1D = (size_1D + NumThreads - 1) / NumThreads;
-    real Ceh_1D = delT / eps0 / delX;
-    real *b_H_1D;
-    real *c_H_1D;
-    real *b_E_1D;
-    real *c_E_1D;
-
-    cudaMallocHost(
-        &Ez_1D, max_TimeSteps *
-                    (size_1D)*real_size); // Pinned memory for asynchronous copy
-    std::fill(Ez_1D, Ez_1D + max_TimeSteps * (size_1D), 0);
-
-    real *Hy_1D_temp;
-    cudaMalloc(&Hy_1D_temp, size_1D * real_size);
-    cudaMemsetAsync(Hy_1D_temp, 0, size_1D * real_size, stream);
-
-    real *psi_Ezx_1D;
-    real *psi_Hyx_1D;
-    cudaMalloc(&psi_Ezx_1D, 2 * pml_size * real_size);
-    cudaMalloc(&psi_Hyx_1D, 2 * pml_size * real_size);
-    cudaMemsetAsync(psi_Ezx_1D, 0, 2 * pml_size * real_size, stream);
-    cudaMemsetAsync(psi_Hyx_1D, 0, 2 * pml_size * real_size, stream);
-
-    cudaMalloc(&b_H_1D, 2 * pml_size * real_size);
-    cudaMalloc(&c_H_1D, 2 * pml_size * real_size);
-    cudaMalloc(&b_E_1D, 2 * pml_size * real_size);
-    cudaMalloc(&c_E_1D, 2 * pml_size * real_size);
-    cudaMemcpyAsync(b_H_1D, b_Hx_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(c_H_1D, c_Hx_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(b_E_1D, b_Ex_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(c_E_1D, c_Ex_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMalloc(&Ez_1D_GPU, max_TimeSteps * (size_1D)*real_size);
-    cudaMalloc(&Hy_1D_GPU, max_TimeSteps * (size_1D)*real_size);
-    cudaMemsetAsync(Ez_1D_GPU, 0, max_TimeSteps * (size_1D)*real_size, stream);
-    cudaMemsetAsync(Hy_1D_GPU, 0, max_TimeSteps * (size_1D)*real_size, stream);
-    real *Ez_1d_temp;
-    cudaMalloc(&Ez_1d_temp, size_1D * real_size);
-    cudaMemsetAsync(Ez_1d_temp, 0, size_1D * real_size, stream);
-    cudaMalloc(&E_inv_1D_GPU, max_TimeSteps * (size_1D)*real_size);
-    cudaMalloc(&H_inv_1D_GPU, max_TimeSteps * (size_1D)*real_size);
-    cudaMemsetAsync(E_inv_1D_GPU, 0, max_TimeSteps * (size_1D)*real_size,
-                    stream);
-    cudaMemsetAsync(H_inv_1D_GPU, 0, max_TimeSteps * (size_1D)*real_size,
-                    stream);
-    size_t time;
-    real source_rate = rate[0];
-    real *PW_source_1D = new real[max_TimeSteps];
-    for (size_t i = 0; i < max_TimeSteps; i++)
-    {
-      PW_source_1D[i] = PW_source[i] * source_rate;
-    }
-    for (size_t n = 0; n < max_TimeSteps; n++)
-    {
-      time = n * size_1D;
-      copy1d<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(Ez_1D_GPU, Ez_1d_temp,
-                                                     size_1D, time);
-      GPU_updateH_1D<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(
-          Hy_1D_temp, Ez_1d_temp, 1 / delX, Che, size_1D);
-      GPU_updateHPml_1D<<<1, 2 * pml_size, 0, stream>>>(
-          Ez_1d_temp, Hy_1D_temp, psi_Hyx_1D, b_H_1D, c_H_1D, Che, delX,
-          size_1D, pml_size);
-      GPU_updateE_1D<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(
-          Ez_1d_temp, Hy_1D_temp, 1 / delX, Ceh_1D, size_1D);
-      GPU_updateEPml_1D<<<1, 2 * pml_size, 0, stream>>>(
-          Hy_1D_temp, Ez_1d_temp, psi_Ezx_1D, b_E_1D, c_E_1D, Ceh_1D, delX,
-          size_1D, pml_size);
-      AddSource_GPU_1D<<<1, 1, 0, stream>>>(Ez_1d_temp, size_1D - 13,
-                                            PW_source_1D[n]);
-      copy1d<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(Hy_1D_GPU, Hy_1D_temp,
-                                                     size_1D, time);
-    }
-    cudaMemsetAsync(psi_Ezx_1D, 0, 2 * pml_size * real_size, stream);
-    cudaMemsetAsync(psi_Hyx_1D, 0, 2 * pml_size * real_size, stream);
-    cudaMemsetAsync(Hy_1D_temp, 0, size_1D * real_size, stream);
-    cudaMemsetAsync(Ez_1d_temp, 0, size_1D * real_size, stream);
-    for (size_t n = 0; n < max_TimeSteps; n++)
-    {
-      time = n * size_1D;
-      copy1d<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(E_inv_1D_GPU, Ez_1d_temp,
-                                                     size_1D, time);
-      GPU_updateH_1D<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(
-          Hy_1D_temp, Ez_1d_temp, 1 / delX, Che, size_1D);
-
-      GPU_updateHPml_1D<<<1, 2 * pml_size, 0, stream>>>(
-          Ez_1d_temp, Hy_1D_temp, psi_Hyx_1D, b_H_1D, c_H_1D, Che, delX,
-          size_1D, pml_size);
-
-      GPU_updateE_1D<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(
-          Ez_1d_temp, Hy_1D_temp, 1 / delX, Ceh_1D, size_1D);
-
-      GPU_updateEPml_1D<<<1, 2 * pml_size, 0, stream>>>(
-          Hy_1D_temp, Ez_1d_temp, psi_Ezx_1D, b_E_1D, c_E_1D, Ceh_1D, delX,
-          size_1D, pml_size);
-
-      AddSource_GPU_1D<<<1, 1, 0, stream>>>(Ez_1d_temp, 13, PW_source_1D[n]);
-      copy1d<<<NumGrid_1D, NumBlock_1D, 0, stream>>>(H_inv_1D_GPU, Hy_1D_temp,
-                                                     size_1D, time);
-    }
-    delete[] PW_source_1D;
-    cudaFree(Ez_1d_temp);
-    cudaFree(psi_Ezx_1D);
-    cudaFree(psi_Hyx_1D);
-    cudaFree(Hy_1D_temp);
-    cudaFree(b_H_1D);
-    cudaFree(c_H_1D);
-    cudaFree(b_E_1D);
-    cudaFree(c_E_1D);
-  }
-
   void addCurrents(int *time, int *ind)
   {
     int i = time[0];
-    int mode = time[1]; ///////polarization, 1 for x, 2 for y, 3 for z
+    int mode = time[1]; // polarization, 1 for x, 2 for y, 3 for z
     int i0 = ind[0];
     int i1 = ind[1];
     int j0 = ind[2];
@@ -360,47 +227,6 @@ public:
     }
   }
 
-  void updateH_PlaneWave(int *time)
-  {
-    size_t nstep = time[0] * size_1D;
-    if (time[1] == 1)
-    {
-      updateH_PW_ZY(Ez_1D_GPU, 1, nstep + size_1D - Kmax);
-    }
-    else if (time[1] == 2)
-    {
-      updateH_PW_ZX(Ez_1D_GPU, 1, nstep + size_1D - Kmax);
-    }
-    else if (time[1] == 3)
-    {
-      updateH_PW_XZ(Ez_1D_GPU, 1, nstep + size_1D - Imax);
-    }
-    else if (time[1] == 4)
-    {
-      updateH_PW_XY(E_inv_1D_GPU, 1, nstep + size_1D - Imax);
-    }
-  }
-  void updateE_PlaneWave(int *time)
-  {
-    size_t nstep = time[0] * size_1D;
-    if (time[1] == 1)
-    {
-      updateE_PW_ZY(Hy_1D_GPU, 1, nstep + size_1D - Kmax);
-    }
-    else if (time[1] == 2)
-    {
-      updateE_PW_ZX(Hy_1D_GPU, 1, nstep + size_1D - Kmax);
-    }
-    else if (time[1] == 3)
-    {
-      updateE_PW_XZ(Hy_1D_GPU, 1, nstep + size_1D - Imax);
-    }
-    else if (time[1] == 4)
-    {
-      updateE_PW_XY(H_inv_1D_GPU, 1, nstep + size_1D - Imax);
-    }
-  }
-
   void updateH_All()
   {
     if (init_mu == 1)
@@ -448,158 +274,6 @@ public:
         Hy_GPU, Hz_GPU, Ey_GPU, Ez_GPU, psi_Eyx_GPU, psi_Ezx_GPU, b_Ex_GPU,
         c_Ex_GPU, Ceyh_GPU, Cezh_GPU, delX, pml_size, Imax, Jmax, Kmax,
         IJ_Size);
-  }
-
-  ////////////Plance wave/////////////////////////////////
-  void updateH_PW_XY(real *Ez_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_HxPWX_Y((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateHx_PlaneWaveX_Y<<<dimGrid_HxPWX_Y, dimBlock, 0, stream>>>(
-        Hx_GPU, Ez_1D_GPU, c, Chxe, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-
-    dim3 dimGrid_Hz_PWX_Y((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHz_PlaneWaveX_Y<<<dimGrid_Hz_PWX_Y, dimBlock, 0, stream>>>(
-        Hz_GPU, Ez_1D_GPU, c, Chze, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-  }
-  void updateH_PW_XZ(real *Ez_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_HxPWX_Z((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHx_PlaneWaveX_Z<<<dimGrid_HxPWX_Z, dimBlock, 0, stream>>>(
-        Hx_GPU, Ez_1D_GPU, c, Chxe, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-    dim3 dimGrid_Hy_PWX_Z((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHy_PlaneWaveX_Z<<<dimGrid_Hy_PWX_Z, dimBlock, 0, stream>>>(
-        Hy_GPU, Ez_1D_GPU, c, Chye, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-  }
-  void updateH_PW_YX(real *Ez_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_Hy_PWY_X((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateHy_PlaneWaveY_X<<<dimGrid_Hy_PWY_X, dimBlock, 0, stream>>>(
-        Hy_GPU, Ez_1D_GPU, c, Chye, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1, time);
-
-    dim3 dimGrid_Hz_PWY_X((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHz_PlaneWaveY_X<<<dimGrid_Hz_PWY_X, dimBlock, 0, stream>>>(
-        Hz_GPU, Ez_1D_GPU, c, Chze, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1, time);
-  }
-  void updateH_PW_YZ(real *Ez_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_HxPWY_Z((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHx_PlaneWaveY_Z<<<dimGrid_HxPWY_Z, dimBlock, 0, stream>>>(
-        Hx_GPU, Ez_1D_GPU, c, Chxe, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1, time);
-
-    dim3 dimGrid_HyPWY_Z((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHy_PlaneWaveY_Z<<<dimGrid_HyPWY_Z, dimBlock, 0, stream>>>(
-        Hy_GPU, Ez_1D_GPU, c, Chye, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1, time);
-  }
-  void updateH_PW_ZX(real *Ez_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_Hy_PWZ_X((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateHy_PlaneWaveZ_X<<<dimGrid_Hy_PWZ_X, dimBlock, 0, stream>>>(
-        Hy_GPU, Ez_1D_GPU, c, Chye, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-
-    dim3 dimGrid_Hz_PWZ_X((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateHz_PlaneWaveZ_X<<<dimGrid_Hz_PWZ_X, dimBlock, 0, stream>>>(
-        Hz_GPU, Ez_1D_GPU, c, Chze, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-  }
-  void updateH_PW_ZY(real *Ez_1D_GPU, real c, size_t time)
-  {
-    size_t nbs =
-        ((i1 - i0 + 1) * (j1 - 1 - j0 + 1) + NumThreads - 1) / NumThreads;
-    GPU_updateHx_PlaneWaveZ_Y<<<nbs, NumThreads, 0, stream>>>(
-        Hx_GPU, Ez_1D_GPU, c, Chxe, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-    nbs = ((j1 - 1 - j0 + 1) * (k1 - k0 + 1) + NumThreads - 1) / NumThreads;
-    GPU_updateHz_PlaneWaveZ_Y<<<nbs, NumThreads, 0, stream>>>(
-        Hz_GPU, Ez_1D_GPU, c, Chze, Imax, Jmax, Kmax, i0, i1, j0, j1, k0, k1,
-        time);
-  }
-  void updateE_PW_XY(real *Hy_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_ExPWX_Y((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEx_PlaneWaveX_Y<<<dimGrid_ExPWX_Y, dimBlock, 0, stream>>>(
-        Ex_GPU, Hy_1D_GPU, -c, Cexh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-
-    dim3 dimGrid_EyPWX_Y((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEy_PlaneWaveX_Y<<<dimGrid_EyPWX_Y, dimBlock, 0, stream>>>(
-        Ey_GPU, Hy_1D_GPU, -c, Ceyh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-  }
-  void updateE_PW_XZ(real *Hy_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_ExPWX_Z((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateEx_PlaneWaveX_Z<<<dimGrid_ExPWX_Z, dimBlock, 0, stream>>>(
-        Ex_GPU, Hy_1D_GPU, c, Cexh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-
-    dim3 dimGrid_EzPWX_Z((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEz_PlaneWaveX_Z<<<dimGrid_EzPWX_Z, dimBlock, 0, stream>>>(
-        Ez_GPU, Hy_1D_GPU, c, Cezh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-  }
-  void updateE_PW_YX(real *Hy_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_ExPWY_X((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEx_PlaneWaveY_X<<<dimGrid_ExPWY_X, dimBlock, 0, stream>>>(
-        Ex_GPU, Hy_1D_GPU, c, Cexh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-
-    dim3 dimGrid_EyPWY_X((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEy_PlaneWaveY_X<<<dimGrid_EyPWY_X, dimBlock, 0, stream>>>(
-        Ey_GPU, Hy_1D_GPU, c, Ceyh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-  }
-  void updateE_PW_YZ(real *Hy_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_EyPWY_Z((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateEy_PlaneWaveY_Z<<<dimGrid_EyPWY_Z, dimBlock, 0, stream>>>(
-        Ey_GPU, Hy_1D_GPU, -c, Ceyh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-
-    dim3 dimGrid_EzPWY_Z((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEz_PlaneWaveY_Z<<<dimGrid_EzPWY_Z, dimBlock, 0, stream>>>(
-        Ez_GPU, Hy_1D_GPU, -c, Cezh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-  }
-  void updateE_PW_ZX(real *Hy_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_ExPWZ_X((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateEx_PlaneWaveZ_X<<<dimGrid_ExPWZ_X, dimBlock, 0, stream>>>(
-        Ex_GPU, Hy_1D_GPU, -c, Cexh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-
-    dim3 dimGrid_EzPWZ_X((Jmax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEz_PlaneWaveZ_X<<<dimGrid_EzPWZ_X, dimBlock, 0, stream>>>(
-        Ez_GPU, Hy_1D_GPU, -c, Cezh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-  }
-  void updateE_PW_ZY(real *Hy_1D_GPU, real c, size_t time)
-  {
-    dim3 dimBlock(block_size, block_size);
-    dim3 dimGrid_EyPWZ_Y((Imax / block_size) + 1, (Jmax / block_size) + 1);
-    GPU_updateEy_PlaneWaveZ_Y<<<dimGrid_EyPWZ_Y, dimBlock, 0, stream>>>(
-        Ey_GPU, Hy_1D_GPU, c, Ceyh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
-
-    dim3 dimGrid_EzPWZ_Y((Imax / block_size) + 1, (Kmax / block_size) + 1);
-    GPU_updateEz_PlaneWaveZ_Y<<<dimGrid_EzPWZ_Y, dimBlock, 0, stream>>>(
-        Ez_GPU, Hy_1D_GPU, c, Cezh_GPU, Imax, Jmax, Kmax, i0, i1, j0, j1, k0,
-        k1, time);
   }
 
   void outputVis(real *Data, int *flag)
@@ -692,9 +366,8 @@ public:
   void readySimulation()
   {
     init_readysimulation = 1;
-    //%================FDTD parameters for E and H fields====================
-    ////////////initilization of PML parameters//////////////////////////////
-    /////////////////////////////////////////////////////////////////////////
+    // FDTD parameters for E and H fields
+    // initilization of PML parameters
     cudaMallocHost(&b_Ex_1, 2 * pml_size * real_size);
     cudaMalloc((void **)&b_Ex_GPU, 2 * pml_size * real_size);
     cudaMallocHost(&b_Ex_2, pml_size * real_size);
@@ -723,11 +396,11 @@ public:
     kappa_Hx_PML_1 = new real[pml_size];
     kappa_Hx_PML_2 = new real[pml_size];
 
-    //////////Uniform Mesh/////////
+    // Uniform Mesh
     cudaMallocHost(&den_ex, IJK_Size * real_size);
     cudaMallocHost(&den_hx, IJK_Size * real_size);
 
-    //////////Non-Uniform Mesh/////////
+    // Non-Uniform Mesh
     if (FDTD_UNIFORM_MESH != 1)
     {
       cudaMallocHost(&den_ey, IJK_Size * real_size);
@@ -736,8 +409,8 @@ public:
       cudaMallocHost(&den_hz, IJK_Size * real_size);
     }
 
-    //% E-Field
-    //% X-dir
+    // E-Field
+    // X-dir
     std::fill(b_Ex_1, b_Ex_1 + 2 * pml_size, 0.0);
     std::fill(b_Ex_2, b_Ex_2 + pml_size, 0.0);
     std::fill(c_Ex_2, c_Ex_2 + pml_size, 0.0);
@@ -748,8 +421,8 @@ public:
     std::fill(sig_Ex_PML_2, sig_Ex_PML_2 + pml_size, 0.0);
     std::fill(kappa_Ex_PML_1, kappa_Ex_PML_1 + pml_size, 0.0);
     std::fill(kappa_Ex_PML_2, kappa_Ex_PML_2 + pml_size, 0.0);
-    //% H-Field
-    //% x-dir
+    // H-Field
+    // x-dir
     std::fill(b_Hx_1, b_Hx_1 + 2 * pml_size, 0.0);
     std::fill(b_Hx_2, b_Hx_2 + pml_size, 0.0);
     std::fill(c_Hx_1, c_Hx_1 + 2 * pml_size, 0.0);
@@ -760,7 +433,7 @@ public:
     std::fill(sig_Hx_PML_2, sig_Hx_PML_2 + pml_size, 0.0);
     std::fill(kappa_Hx_PML_1, kappa_Hx_PML_1 + pml_size, 0.0);
     std::fill(kappa_Hx_PML_2, kappa_Hx_PML_2 + pml_size, 0.0);
-    //% Denominators for the update equations
+    // Denominators for the update equations
 
     // Uniform Mesh
     std::fill(den_ex, den_ex + IJK_Size, 0.0);
@@ -775,10 +448,8 @@ public:
       std::fill(den_hz, den_hz + IJK_Size, 0.0);
     }
 
-    /////////////////////////////////////////////////////////////////////////
-    /////////////////////////////////////////////////////////////////////////
 
-    ///////////////////Set CPML coefficients///////////////////////////////
+    // Set CPML coefficients
     for (size_t i = 0; i < pml_size; i++)
     {
       sig_Ex_PML_1[i] =
@@ -800,7 +471,7 @@ public:
                     (b_Ex_1[i] - 1.0);
     }
 
-    //% Hx part
+    // Hx part
     for (size_t i = 0; i < pml_size - 1; i++)
     {
       sig_Hx_PML_1[i] =
@@ -818,9 +489,8 @@ public:
                   (b_Hx_1[i] - 1.0);
     }
 
-    //%-------------------
-    //% PML2 for x dir
-    //% Ex part
+    // PML2 for x dir
+    // Ex part
     for (size_t i = 0; i < pml_size; i++)
     {
       sig_Ex_PML_2[i] =
@@ -843,7 +513,7 @@ public:
             (b_Ex_2[pml_size - i - 1] - 1.0);
     }
 
-    //% Hx part
+    // Hx part
     for (size_t i = 0; i < pml_size - 1; i++)
     {
       sig_Hx_PML_2[i] =
@@ -882,8 +552,6 @@ public:
     cudaMemcpyAsync(c_Ex_GPU, c_Ex_1, 2 * pml_size * real_size,
                     cudaMemcpyHostToDevice, stream);
 
-    ////////////////////////////////////////////////////////////////////////////////////////////////
-    ////////////////////////////////////////////////////////////////////////////////////////////////
 
     cudaMallocHost(&Cexe, IJK_Size * real_size);
     cudaMallocHost(&Ceye, IJK_Size * real_size);
@@ -936,7 +604,6 @@ public:
       }
     }
 
-    //%-------------------
     ii = pml_size - 1;
     for (size_t i = 0; i < Imax - 1; i++)
     {
@@ -1003,7 +670,7 @@ public:
     cudaMemcpyAsync(Cezh_GPU, Cezh, (IJK_Size)*real_size,
                     cudaMemcpyHostToDevice, stream);
 
-    //////Initialize arrays for antenna record
+    // Initialize arrays for antenna record
     if (init_antenna == 1)
     {
       cudaMallocHost(&PortSignal,
@@ -1015,7 +682,7 @@ public:
                       stream);
     }
 
-    ///////relase memory//////////
+    // relase memory
     delete[] alpha_Ex_PML_1;
     delete[] alpha_Ex_PML_2;
     delete[] sig_Ex_PML_1;
@@ -1310,15 +977,6 @@ public:
         cudaFree(PortSignal_GPU);
       }
     }
-    /// 1D
-    if (init_1D == 1)
-    {
-      cudaFreeHost(Ez_1D);
-      cudaFree(Ez_1D_GPU);
-      cudaFree(Hy_1D_GPU);
-      cudaFree(H_inv_1D_GPU);
-      cudaFree(E_inv_1D_GPU);
-    }
     cudaStreamDestroy(stream);
   };
 
@@ -1336,7 +994,6 @@ private:
   int init_source = 0;
   int init_field = 0;
   int init_readysimulation = 0;
-  int init_1D = 0;
   int init_mu = 0;
   size_t block_size;
   real *Ex;
@@ -1365,7 +1022,7 @@ private:
   real *psi_Hzx_GPU;
   real *psi_Hzy_GPU;
 
-  /// Debye Parameters
+  // Debye Parameters
   real *eps_infx;
   real *eps_infy;
   real *eps_infz;
@@ -1401,20 +1058,20 @@ private:
   real *Chye_GPU;
   real *Chze_GPU;
 
-  ////Source////
+  // Source
   real *source;
   real *source_GPU;
 
-  /// freqRes
+  // freqRes
   real fctr;
   real delX;
   real delT;
-  /// TimeDim
+  // TimeDim
   size_t numAnt;
   size_t max_TimeSteps;
   real poly_m; // polynomial order for pml grading
   size_t IJK_Size;
-  /// CPML_param
+  // CPML_param
   real alpha_m;
   real sig_max;
   real alpha_max;
@@ -1427,7 +1084,7 @@ private:
   size_t Kmax;
   size_t IJ_Size;
 
-  // //     PML Coefficients
+  // PML Coefficients
   real *b_Ex_1;
   real *b_Ex_2;
   real *c_Ex_2;
@@ -1458,11 +1115,11 @@ private:
   real *kappa_Hx_PML_1;
   real *kappa_Hx_PML_2;
 
-  //////////Uniform Mesh/////////
+  // Uniform Mesh
   real *den_ex;
   real *den_hx;
 
-  //////////Non-Uniform Mesh/////////
+  // Non-Uniform Mesh
   real *den_ey;
   real *den_ez;
   real *den_hy;
@@ -1471,25 +1128,9 @@ private:
   real *PortSignal;
   real *PortSignal_GPU;
 
-  size_t i0;
-  size_t i1;
-  size_t j0;
-  size_t j1;
-  size_t k0;
-  size_t k1;
-
-  /////1d problem
-
-  real *Ez_1D; ////1D field in CPU for illustration.
-  real *Ez_1D_GPU;
-  real *Hy_1D_GPU;
-  real *E_inv_1D_GPU;
-  real *H_inv_1D_GPU;
-  size_t size_1D;
-
   real sigma_max;
 
-  ////accelerate GPU
+  // accelerate GPU
 
   size_t NumBlocks;
 

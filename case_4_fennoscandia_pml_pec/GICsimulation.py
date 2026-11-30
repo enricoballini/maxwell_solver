@@ -23,22 +23,6 @@ def FDTD_solver(P, timeSteps, FullGPU):
         simFDTD("UpdateE_PML", P)
 
 
-def FDTD_solverRe(P, timeSteps, FullGPU):
-    for i in range(0, timeSteps):
-        simFDTD("UpdateH_All", P)
-        # UpdateH_PlaneWave(P,TypeInt([i,1]))
-        simFDTD("UpdateH_PlaneWave", P, TypeInt([i, 2]))
-        # UpdateH_PlaneWave(P,TypeInt([i,3]))
-
-        simFDTD("UpdateH_PML", P)
-        simFDTD("UpdateE_All", P)
-        # UpdateE_PlaneWave(P,TypeInt([i,1]))
-        simFDTD("UpdateE_PlaneWave", P, TypeInt([i, 2]))
-        # UpdateE_PlaneWave(P,TypeInt([i,3]))
-
-        simFDTD("UpdateE_PML", P)
-
-
 def TypeInt(x):
     x = np.int32(x)
     return x
