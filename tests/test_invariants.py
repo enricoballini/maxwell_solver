@@ -59,15 +59,14 @@ def divergence_at_node(Fx, Fy, Fz, i, j, k):
     return sum(terms) / delX, sum(abs(t) for t in terms) / delX
 
 
-def magnetic_gauss(Hx, Hy, Hz, next_to_wall):
+def magnetic_gauss(Hx, Hy, Hz):
     largest_residual, largest_size = 0.0, 0.0
     for i in range(Nx - 1):
         for j in range(Ny - 1):
             for k in range(Nz - 1):
-                if (j == Ny - 2 or k == Nz - 2) == next_to_wall:
-                    div_H, size = divergence_at_cell(Hx, Hy, Hz, i, j, k)
-                    largest_residual = max(largest_residual, abs(div_H))
-                    largest_size = max(largest_size, size)
+                div_H, size = divergence_at_cell(Hx, Hy, Hz, i, j, k)
+                largest_residual = max(largest_residual, abs(div_H))
+                largest_size = max(largest_size, size)
     return largest_residual, largest_size
 
 
@@ -84,7 +83,7 @@ def charge_continuity(Dx_old, Dy_old, Dz_old, Dx_new, Dy_new, Dz_new, Jx, Jy, Jz
     return largest_residual, largest_size
 
 
-gauss, gauss_next_to_wall, continuity = [], [], []
+gauss, continuity = [], []
 W, loss, work = [], [], []
 for n in range(timeSteps):
     Ex_old, Ey_old, Ez_old = read(1), read(2), read(3)  # E^n
@@ -99,8 +98,7 @@ for n in range(timeSteps):
     Jx_source = np.zeros((Nx, Ny, Nz))
     Jx_source[i0 : i1 + 1, j0, k0] = source[n] / delX**2
 
-    gauss.append(magnetic_gauss(Hx_new, Hy_new, Hz_new, next_to_wall=False))
-    gauss_next_to_wall.append(magnetic_gauss(Hx_new, Hy_new, Hz_new, next_to_wall=True))
+    gauss.append(magnetic_gauss(Hx_new, Hy_new, Hz_new))
     continuity.append(
         charge_continuity(
             eps0 * eps * Ex_old, eps0 * eps * Ey_old, eps0 * eps * Ez_old,
@@ -136,4 +134,3 @@ for name, steps in [
 ]:
     value = relative(steps)
     print(f"{name:<20} {value:.1e}  {'OK' if value < 1e-4 else 'FAILED'}")
-print(f"magnetic Gauss law next to the walls j = Ny-1, k = Nz-1: {relative(gauss_next_to_wall):.1e} (expected non-zero)")

@@ -9,9 +9,10 @@ import numpy as np
 import gprMax
 from gprMax.updates.cuda_updates import CUDAUpdates
 
-# gprMax version of case_4_fennoscandia_pml_pec: same grid and array indices, time step, conductivity on every E edge,
-# line current, PML grading, PEC on all faces and snapshot files. Not the same: the PML recursion is gprMax's
-# (HORIPML, not CPML), and it also acts on Ey at j = 0 and Ez at k = 0, which the kernels of case_4 skip.
+# gprMax version of case_4_fennoscandia_pml_pec_conductivity_binned: same grid and array indices, time step,
+# conductivity on every E edge, line current, PML grading, PEC on all faces and snapshot files. Not the same: the PML
+# recursion is gprMax's (HORIPML, not CPML), and it also acts on Ey at j = 0 and Ez at k = 0, which the kernels of
+# case_4 skip.
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 

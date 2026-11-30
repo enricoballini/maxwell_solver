@@ -80,7 +80,6 @@ public:
     pml_size = 10;
     alpha_max = 0.08;
     first_x_index_of_Ex_pml_memory = 1;
-    pec_on_all_faces = false;
     cudaStreamCreate(&stream);
   }
   ////////////////////PML cells, first x index of the Ex memory in the y- and z-layers, alpha_max; before setConst
@@ -90,21 +89,25 @@ public:
     first_x_index_of_Ex_pml_memory = cellsAndFirstXIndex[1];
     alpha_max = alphaMax[0];
   }
-  ////////////////////PEC also on the faces j = Jmax-1 and k = Kmax-1 (default: B = 0 there); before readySimulation
-  void setPECOnAllFaces()
-  {
-    pec_on_all_faces = true;
-  }
-  ////////////////////E on the planes j = Jmax-1 and k = Kmax-1 never updated, so held at 0 (as den_ex = 0 on i = Imax-1)
+  ////////////////////PEC on all six boundary faces: curl coefficient 0 on every tangential E edge of a face, so E stays 0
+  ////////////////////there under the field updates and the sources. Also 0 on the unused entries behind the far faces.
   void zeroCurlCoefficientsOnPECFaces()
   {
-    if (!pec_on_all_faces)
-      return;
     for (size_t k = 0; k < Kmax; k++)
       for (size_t j = 0; j < Jmax; j++)
         for (size_t i = 0; i < Imax; i++)
-          if (j == Jmax - 1 || k == Kmax - 1)
-            Cexh[i + j * Imax + k * Imax * Jmax] = Ceyh[i + j * Imax + k * Imax * Jmax] = Cezh[i + j * Imax + k * Imax * Jmax] = 0;
+        {
+          const size_t index = i + j * Imax + k * Imax * Jmax;
+          const bool on_x_face = i == 0 || i == Imax - 1;
+          const bool on_y_face = j == 0 || j == Jmax - 1;
+          const bool on_z_face = k == 0 || k == Kmax - 1;
+          if (on_y_face || on_z_face || i == Imax - 1)
+            Cexh[index] = 0;
+          if (on_x_face || on_z_face || j == Jmax - 1)
+            Ceyh[index] = 0;
+          if (on_x_face || on_y_face || k == Kmax - 1)
+            Cezh[index] = 0;
+        }
   }
   ////////////////////set constant parameters
   void setConst(real *freqRes, int *TimeDim)
@@ -1418,7 +1421,6 @@ private:
   real kappa_max;
   size_t pml_size;
   size_t first_x_index_of_Ex_pml_memory;
-  bool pec_on_all_faces;
 
   size_t Imax;
   size_t Jmax;

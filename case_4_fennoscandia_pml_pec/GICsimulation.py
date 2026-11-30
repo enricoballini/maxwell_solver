@@ -1,20 +1,18 @@
+import json
 import math
 import os
 import sys
 import time
-from types import SimpleNamespace
 
-import h5py
+import config
 import numpy as np
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.simFDTD import simFDTD, reset_gpuDevice  # noqa: E402
 
-# Python translation of GICsimulation.m. Indices are 0-based: MATLAB index k -> k-1, range a:b -> a-1:b.
-# Case 06 of the notes (PML with PEC on all faces) on the case_1_fennoscandia model: alpha_max = 1e-8 S/m, PML memory of Ex from i = 0,
-# PEC also on the faces j = Ny-1 and k = Nz-1, and the line across the domain (Ex edges 0 <= i <= Nx-2).
-# The local functions at the end of GICsimulation.m are here at the top, because Python needs them
-# defined before the script uses them.
+
+from pdb import set_trace as st
 
 
 def FDTD_solver(P, timeSteps, FullGPU):
@@ -51,140 +49,159 @@ def TypeReal(x):
     return x
 
 
-reset_gpuDevice()
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
-# No plots here (the cluster has no graphics): the data go to results/ (made by run.sh), GICpostprocess.py turns them into ParaView files
-
-###optimization parameters initialization
-clight = 299792458
-mu0 = 4 * np.pi * 1e-7
-eps0 = 1 / clight**2 / mu0
-unit = 10**3
-delX = 10 * unit
-delT = 0.99 * delX / (math.sqrt(3) * clight)
-fctr = 5.5e9
-timeSteps = 300000
-distancePML = 10
+def sinusoidal_projection(latitude, longitude):
+    """Copied from J. Vaverka's script, in m instead of km:
+    /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
+    """
+    x_east = 111320 * (longitude - 15) * np.cos(np.radians(latitude)) + 1073e3
+    y_north = 110574 * (latitude - 50)
+    return np.column_stack([x_east, y_north])
 
 
-Amax = 100e3  # 100 kA
-t0 = 5  #
-FWHM = 10  #
-sigma = FWHM / 4 / 2.355
-dt = delT
-t = np.arange(0, 100, dt)  # 0:dt:100
-
-g = Amax * np.exp(-((t - t0) ** 2) / (2 * sigma**2))
+def nearest_data_point_indices(data_points, cell_size, grid_shape):
+    """Copied from J. Vaverka's script, k-d tree instead of its loop:
+    /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
+    """
+    grid_nodes = cell_size * np.moveaxis(np.indices(grid_shape), 0, -1)
+    return cKDTree(data_points).query(grid_nodes)[1]
 
 
-np.savez("results/source.npz", dt=dt, g=g[0:timeSteps])  # the part of g the solver uses
+def create_ground_conductivity(cell_size, grid_shape, pml_size):
+    """Permittivity and conductivity on the grid including the CPML (Convolutional Perfectly Matched Layer) cells."""
+    # Electrical conductivity models, provided by LTU - Luleå University of Technology - SE, https://creativecommons.org/licenses/by-nc/4.0/.
+    # Accessed on 30-11-2026 through the EPOS Platform (https://www.epos-eu.org/dataportal)
+    with open(config.conductivity_file) as conductivity_file:
+        ground_model = json.load(conductivity_file)["Model"]
+    nearest_data_point = nearest_data_point_indices(
+        sinusoidal_projection(
+            np.array(ground_model["Latitude"]), np.array(ground_model["Longitude"])
+        ),
+        cell_size,
+        grid_shape[:2],
+    )
+    # conductance (S) of the six 10 km layers, bottom to top
+    layer_conductance = np.array(
+        [ground_model[f"Crust{top:02d}_{top + 10}km"] for top in range(50, -1, -10)]
+    )
+    # water and sediments lie within the top 10 km
+    layer_conductance[-1] += np.add(ground_model["Water"], ground_model["Sediments"])
+    assert cell_size == 10e3  # one cell per layer
+    ground_conductivity = np.moveaxis(
+        layer_conductance[:, nearest_data_point] / cell_size, 0, -1
+    )
+    # the bottom PML repeats the 50-60 km layer
+    ground_conductivity = np.pad(
+        ground_conductivity, ((0, 0), (0, 0), (pml_size, 0)), mode="edge"
+    )
+    ground_layers = ground_conductivity.shape[2]
+    sigma_vertical = np.zeros(grid_shape)
+    sigma_vertical[:, :, :ground_layers] = ground_conductivity
+    sigma_horizontal = sigma_vertical.copy()
+    sigma_horizontal[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
+    return np.ones(grid_shape), sigma_horizontal, sigma_vertical, ground_conductivity
 
 
-####save optimization parameters
-constSim = SimpleNamespace()
-constSim.delX = delX
-constSim.delT = delT
-constSim.fctr = fctr
-constSim.timeSteps = timeSteps
-
-constSim.Dim = [230, 260, 30]
-numAnts = 0
-constSim.source = g[0:timeSteps]
-####save path
-flag_plot = 1
-
-# --------------------project_FDTD_3D-----------------------
-pml_size = 10
-freqRes = [constSim.fctr, delX, delT]
-extend_dimX = constSim.Dim[0] + 2 * pml_size
-extend_dimY = constSim.Dim[1] + 2 * pml_size
-extend_dimZ = constSim.Dim[2] + 2 * pml_size
-TimeDim = [timeSteps, extend_dimX, extend_dimY, extend_dimZ, numAnts]
-
-# # # #  Extend Dielectric profile for the CPML boundary condition
-
-SimOri = np.round([extend_dimX / 2, extend_dimY / 2, extend_dimZ / 2])
-eps_infx = np.ones((extend_dimX, extend_dimY, extend_dimZ))
-sigma_sx = 0.0000 * np.ones((extend_dimX, extend_dimY, extend_dimZ))
-eps_infy = eps_infx.copy()  # .copy(): MATLAB assignment copies the array
-eps_infz = eps_infx.copy()
-sigma_sy = sigma_sx.copy()
-sigma_sz = sigma_sx.copy()
-with h5py.File("data/250x280gem.h5") as soil_file:
-    assert (soil_file.attrs["dx_dy_dz"] == delX).all()
-    soil_labels = soil_file["data"][:]
-# columns of the gprMax materials file: #material: eps_r sigma mu_r sigma_m ID
-conductivity_by_label = np.loadtxt(
-    "data/cond_250x280_materials.txt", usecols=2, comments=None
-)
-ground_conductivity = conductivity_by_label[soil_labels]
-ground_layers = soil_labels.shape[2]
-sigma_sx[:, :, :ground_layers] = ground_conductivity
-sigma_sy[:, :, :ground_layers] = ground_conductivity
-sigma_sz[:, :, :ground_layers] = ground_conductivity
-sigma_sx[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
-sigma_sy[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
-current_indices = [0, extend_dimX - 2, 139, 139, 26, 26]
-np.savez(
-    "results/setup.npz",
-    delX=delX,
-    delT=delT,
-    pml_size=pml_size,
-    surface_index=ground_layers,
-    current_indices=current_indices,
-)
-# FDTD
-P = simFDTD("CreateSimulation")
-simFDTD("SetPML", P, TypeInt([pml_size, 0]), TypeReal([1e-8]))
-simFDTD("SetPECOnAllFaces", P)
-simFDTD("SetConst", P, TypeReal(freqRes), TypeInt(TimeDim))
-simFDTD("SetSource", P, TypeReal(constSim.source))
+def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
+    return current_peak * np.exp(
+        -((np.arange(step_count) * time_step - current_peak_time) ** 2)
+        / (2 * (current_fwhm / 4 / 2.355) ** 2)
+    )
 
 
-simFDTD("UpdateMaterial", P, TypeInt(1), TypeReal(sigma_sx.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(2), TypeReal(sigma_sy.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(3), TypeReal(sigma_sz.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(4), TypeReal(eps_infx.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(5), TypeReal(eps_infy.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(6), TypeReal(eps_infz.flatten(order="F")))
+if __name__ == "__main__":
+    reset_gpuDevice()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
-simFDTD("ReadySimulation", P)
-antdatasize = numAnts * timeSteps
+    source_current = create_source(
+        config.step_count,
+        config.time_step,
+        config.current_peak,
+        config.current_peak_time,
+        config.current_fwhm,
+    )
+    np.savez("results/source.npz", dt=config.time_step, g=source_current)
 
+    eps_inf, sigma_horizontal, sigma_vertical, ground_conductivity = (
+        create_ground_conductivity(config.cell_size, config.grid_shape, config.pml_size)
+    )
+    np.savez(
+        "results/setup.npz",
+        delX=config.cell_size,
+        delT=config.time_step,
+        pml_size=config.pml_size,
+        surface_index=ground_conductivity.shape[2],
+        current_indices=config.current_indices,
+        ground_conductivity=ground_conductivity,
+    )
 
-simFDTD("UpdateCuda", P)
+    # FDTD
+    P = simFDTD("CreateSimulation")
+    simFDTD("SetPML", P, TypeInt([config.pml_size, 0]), TypeReal([config.alpha_max]))
+    simFDTD(
+        "SetConst",
+        P,
+        TypeReal([config.center_frequency, config.cell_size, config.time_step]),
+        TypeInt([config.step_count, *config.grid_shape, config.antenna_count]),
+    )
+    simFDTD("SetSource", P, TypeReal(source_current))
 
-simFDTD("ResetFieldAll", P)
-tic = time.time()
-for i in range(0, timeSteps):
-    simFDTD("UpdateH_All", P)
-    simFDTD("UpdateH_PML", P)
-    simFDTD("UpdateE_All", P)
-    simFDTD("UpdateE_PML", P)
-    simFDTD("AddCurrents", P, TypeInt([i, 1]), TypeInt(current_indices))
+    simFDTD(
+        "UpdateMaterial", P, TypeInt(1), TypeReal(sigma_horizontal.flatten(order="F"))
+    )
+    simFDTD(
+        "UpdateMaterial", P, TypeInt(2), TypeReal(sigma_horizontal.flatten(order="F"))
+    )
+    simFDTD(
+        "UpdateMaterial", P, TypeInt(3), TypeReal(sigma_vertical.flatten(order="F"))
+    )
+    simFDTD("UpdateMaterial", P, TypeInt(4), TypeReal(eps_inf.flatten(order="F")))
+    simFDTD("UpdateMaterial", P, TypeInt(5), TypeReal(eps_inf.flatten(order="F")))
+    simFDTD("UpdateMaterial", P, TypeInt(6), TypeReal(eps_inf.flatten(order="F")))
 
-    if np.mod(i, 1000) == 0:
-        print(f"step {i}/{timeSteps}, elapsed {time.time() - tic:.1f} s", flush=True)
-    if np.mod(i, 10000) == 0:
-        shape = [extend_dimX, extend_dimY, extend_dimZ]
-        n_cells = np.uint32(extend_dimX * extend_dimY * extend_dimZ)
-        np.savez(
-            f"results/fields_{i:06d}.npz",
-            step=i,
-            **{
-                name: np.reshape(
-                    simFDTD("OutputVis", P, n_cells, np.int32(flag)), shape, order="F"
-                )
-                for flag, name in enumerate(["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"], start=1)
-            },
+    simFDTD("ReadySimulation", P)
+
+    simFDTD("UpdateCuda", P)
+
+    simFDTD("ResetFieldAll", P)
+    tic = time.time()
+    for i in range(0, config.step_count):
+        simFDTD("UpdateH_All", P)
+        simFDTD("UpdateH_PML", P)
+        simFDTD("UpdateE_All", P)
+        simFDTD("UpdateE_PML", P)
+        simFDTD(
+            "AddCurrents",
+            P,
+            TypeInt([i, config.current_polarization]),
+            TypeInt(config.current_indices),
         )
 
+        if np.mod(i, config.progress_interval) == 0:
+            print(
+                f"step {i}/{config.step_count}, elapsed {time.time() - tic:.1f} s",
+                flush=True,
+            )
+        if np.mod(i, config.snapshot_interval) == 0:
+            n_cells = np.uint32(math.prod(config.grid_shape))
+            np.savez(
+                f"results/fields_{i:06d}.npz",
+                step=i,
+                **{
+                    name: np.reshape(
+                        simFDTD("OutputVis", P, n_cells, np.int32(flag)),
+                        config.grid_shape,
+                        order="F",
+                    )
+                    for flag, name in enumerate(
+                        ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"], start=1
+                    )
+                },
+            )
 
-print("Elapsed time is %f seconds." % (time.time() - tic))
+    print("Elapsed time is %f seconds." % (time.time() - tic))
 
-simFDTD("DeleteSimulation", P)
+    simFDTD("DeleteSimulation", P)
 
-reset_gpuDevice()
+    reset_gpuDevice()
 
-
-print("Done!")
+    print("Done!")

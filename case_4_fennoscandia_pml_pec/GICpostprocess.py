@@ -1,7 +1,6 @@
 import glob
 import os
 
-import h5py
 import numpy as np
 
 # Writes the snapshots of GICsimulation.py as ParaView files in results/paraview/; GICparaview_state.py then writes fields.pvsm, which opens them all.
@@ -116,9 +115,8 @@ def grid_planes(is_dual):
 
 files = sorted(glob.glob("results/fields_*.npz"))
 saved_shape = np.load(files[0])["Ex"].shape
-with h5py.File("data/250x280gem.h5") as soil_file:
-    soil_labels = soil_file["data"][:]
-saved_with_pml = saved_shape[:2] == soil_labels.shape[:2]
+ground_conductivity = setup["ground_conductivity"]
+saved_with_pml = saved_shape[:2] == ground_conductivity.shape[:2]
 domain_shape = [n - 2 * pml_size for n in saved_shape] if saved_with_pml else list(saved_shape)
 extended_shape = [n + 2 * pml_size for n in domain_shape]
 first_saved_node = 0 if saved_with_pml else pml_size
@@ -138,8 +136,7 @@ write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"p
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
 
-# same construction of sigma as GICsimulation.py, from the same input files
-ground_conductivity = np.loadtxt("data/cond_250x280_materials.txt", usecols=2, comments=None)[soil_labels]
+# same construction of sigma as GICsimulation.py
 conductivity = {name: np.zeros(extended_shape) for name in ["sigma_x", "sigma_y", "sigma_z"]}
 for sigma in conductivity.values():
     sigma[:, :, :surface_index] = ground_conductivity
