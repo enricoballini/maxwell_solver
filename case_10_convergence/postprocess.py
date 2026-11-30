@@ -1,0 +1,335 @@
+import glob
+import os
+
+import config
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+
+matplotlib.use("Agg")
+plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
+
+
+def load_samples(space_refinement, time_refinement):
+    run = np.load(config.run_file(space_refinement, time_refinement))
+    return np.stack([run["E"], run["B"]], axis=1)  # (sample, E or B, component, y, z)
+
+
+def exact_samples(space_refinement):
+    cell_size = config.cell_size / space_refinement
+    error_nodes = config.error_nodes(space_refinement)
+    for sample in range(1, config.step_count + 1):
+        yield np.array(
+            [
+                [
+                    config.reference_solution(
+                        *config.node_positions(cell_size, error_nodes, offset),
+                        sample * config.time_step,
+                    )[field][component, 0]
+                    for component, offset in enumerate(offsets)
+                ]
+                for field, offsets in enumerate(
+                    [config.electric_offsets, config.magnetic_offsets]
+                )
+            ]
+        )
+
+
+def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
+    difference_maximum, reference_maximum = np.zeros(2), np.zeros(2)
+    for samples, reference in zip(samples_in_time, references_in_time, strict=True):
+        difference_maximum = np.maximum(
+            difference_maximum,
+            np.linalg.norm(samples - reference, axis=1).max(axis=(1, 2)),
+        )
+        reference_maximum = np.maximum(
+            reference_maximum, np.linalg.norm(reference, axis=1).max(axis=(1, 2))
+        )
+    return difference_maximum / reference_maximum
+
+
+def convergence_study():
+    space_refinements = np.array(config.space_refinements)
+    time_refinements = np.array(config.time_refinements)
+    space_errors = np.array(
+        [
+            relative_errors(
+                load_samples(refinement, config.space_study_time_refinement),
+                exact_samples(refinement),
+            )
+            for refinement in space_refinements
+        ]
+    ).T
+    references = load_samples(
+        config.time_study_space_refinement, config.reference_time_refinement
+    )
+    time_errors = np.array(
+        [
+            relative_errors(
+                load_samples(config.time_study_space_refinement, refinement),
+                references,
+            )
+            for refinement in time_refinements
+        ]
+    ).T
+    cell_sizes = config.cell_size / space_refinements / 1e3  # km
+    time_steps = config.time_step / time_refinements * 1e6  # us
+    fixed_time_step = config.time_step / config.space_study_time_refinement * 1e6
+    fixed_cell_size = config.cell_size / config.time_study_space_refinement / 1e3
+
+    for cell_size, error in zip(cell_sizes, space_errors.T):
+        print(
+            f"cell size {cell_size:g} km, time step {fixed_time_step:.3g} us:"
+            f" E error {error[0]:.2e}, B error {error[1]:.2e}"
+        )
+    for time_step, error in zip(time_steps, time_errors.T):
+        print(
+            f"cell size {fixed_cell_size:g} km, time step {time_step:.3g} us:"
+            f" E error {error[0]:.2e}, B error {error[1]:.2e}"
+        )
+    for name, errors, refinements in (
+        ("space", space_errors, space_refinements),
+        ("time", time_errors, time_refinements),
+    ):
+        orders = np.log(errors[:, :-1] / errors[:, 1:]) / np.log(
+            refinements[1:] / refinements[:-1]
+        )
+        print(f"    {name} orders E {orders[0].round(2)}, B {orders[1].round(2)}")
+
+    figure, (space_axes, time_axes) = plt.subplots(
+        1, 2, figsize=(3.1, 1.75), sharey=True, layout="constrained"
+    )
+    for axes, steps, errors, refinements in (
+        (space_axes, cell_sizes, space_errors, space_refinements),
+        (time_axes, time_steps, time_errors, time_refinements),
+    ):
+        axes.loglog(steps, errors[0], "o-", markersize=3, label=r"$\mathbf{E}$")
+        axes.loglog(steps, errors[1], "s-", markersize=3, label=r"$\mathbf{B}$")
+        axes.loglog(
+            steps,
+            errors[0, 0] * (refinements[0] / refinements) ** 2,
+            "k--",
+            label=r"order 2",
+        )
+        axes.set_xticks(steps)
+        axes.set_xticklabels([f"{tick:.3g}" for tick in steps])
+        axes.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        axes.grid(True, which="major")
+    space_axes.set_xlabel(r"$\Delta$ (km)")
+    space_axes.set_title(rf"$\Delta t = {fixed_time_step:.3g}~\mu$s", fontsize=8)
+    time_axes.set_xlabel(r"$\Delta t$ ($\mu$s)")
+    time_axes.set_title(rf"$\Delta = {fixed_cell_size:g}$ km", fontsize=8)
+    space_axes.set_ylabel(r"$e$")
+    figure.savefig("results/figures/convergence.pdf")
+    legend_figure = plt.figure(figsize=(3.1, 0.25))
+    legend_figure.legend(
+        *space_axes.get_legend_handles_labels(), loc="center", ncols=3, frameon=False
+    )
+    legend_figure.savefig("results/figures/convergence_legend.pdf")
+
+
+# ParaView files (results/paraview/) of the run saved with its full fields: E and J (V/km, A/m^2) on the primal nodes,
+# B (nT) on the dual nodes; pml = 1 in the PML. Coordinates in km: x, y = 0 where the low PML layers end, z = 0 on the sheet.
+paraview_cell_size = config.cell_size / config.paraview_space_refinement
+paraview_grid_shape = config.grid_shape(config.paraview_space_refinement)
+sheet_node = round(config.sheet_z / paraview_cell_size)
+
+
+def position_km(node_indices):
+    origin_node = [config.pml_size - 1, config.pml_size - 1, sheet_node]
+    return (np.asarray(node_indices) - origin_node) * paraview_cell_size / 1e3
+
+
+def pml_nodes(shape, is_dual):
+    in_pml = np.ones(shape)
+    in_pml[
+        tuple(
+            slice(config.pml_size - 1, n - config.pml_size + (0 if is_dual else 1))
+            for n in paraview_grid_shape
+        )
+    ] = 0
+    return in_pml
+
+
+def write_image_data(path, origin, point_arrays):
+    shape = next(iter(point_arrays.values())).shape[:3]
+    extent = " ".join(f"0 {n - 1}" for n in shape)
+    offsets = np.cumsum([0] + [8 + array.size * 4 for array in point_arrays.values()])
+    data_arrays = "".join(
+        f'<DataArray type="Float32" Name="{name}" NumberOfComponents="{array.shape[-1] if array.ndim == 4 else 1}" format="appended" offset="{offset}"/>'
+        for (name, array), offset in zip(point_arrays.items(), offsets)
+    )
+    first_name, first_array = next(iter(point_arrays.items()))
+    active = "Vectors" if first_array.ndim == 4 else "Scalars"
+    with open(path, "wb") as file:
+        file.write(
+            '<?xml version="1.0"?>\n'
+            '<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt64">\n'
+            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(paraview_cell_size / 1e3)] * 3)}">\n'
+            f'<Piece Extent="{extent}">\n<PointData {active}="{first_name}">{data_arrays}</PointData>\n</Piece>\n</ImageData>\n'
+            '<AppendedData encoding="raw">\n_'.encode()
+        )
+        for array in point_arrays.values():
+            file.write(np.uint64(array.size * 4).tobytes())
+            file.write(
+                (np.moveaxis(array, -1, 0) if array.ndim == 4 else array)
+                .astype("<f4")
+                .tobytes(order="F")
+            )
+        file.write(b"\n</AppendedData>\n</VTKFile>\n")
+
+
+def write_polylines(path, polylines, cell_arrays):
+    points = np.concatenate(polylines)
+    ends = np.cumsum([len(polyline) for polyline in polylines])
+    data_arrays = "".join(
+        f'<DataArray type="Float32" Name="{name}" format="ascii">{" ".join(map(str, array))}</DataArray>'
+        for name, array in cell_arrays.items()
+    )
+    with open(path, "w") as file:
+        file.write(
+            '<?xml version="1.0"?>\n'
+            '<VTKFile type="PolyData" version="1.0" byte_order="LittleEndian">\n'
+            f'<PolyData>\n<Piece NumberOfPoints="{len(points)}" NumberOfLines="{len(polylines)}">\n'
+            f'<CellData Scalars="{next(iter(cell_arrays))}">{data_arrays}</CellData>\n'
+            '<Points><DataArray type="Float32" NumberOfComponents="3" format="ascii">'
+            f"{' '.join(map(str, points.ravel()))}</DataArray></Points>\n"
+            '<Lines><DataArray type="Int64" Name="connectivity" format="ascii">'
+            f"{' '.join(map(str, range(len(points))))}</DataArray>"
+            f'<DataArray type="Int64" Name="offsets" format="ascii">{" ".join(map(str, ends))}</DataArray></Lines>\n'
+            "</Piece>\n</PolyData>\n</VTKFile>\n"
+        )
+
+
+def box_edges(low_corner, high_corner):
+    corners = np.array(
+        [
+            (x, y, z)
+            for x in (low_corner[0], high_corner[0])
+            for y in (low_corner[1], high_corner[1])
+            for z in (low_corner[2], high_corner[2])
+        ]
+    )
+    return [
+        corners[[a, b]]
+        for a in range(8)
+        for b in range(a + 1, 8)
+        if (a ^ b) in (1, 2, 4)
+    ]
+
+
+def grid_planes(is_dual):
+    shift = 0.5 if is_dual else 0
+    node_count = [n - 1 if is_dual else n for n in paraview_grid_shape]
+    first_physical_node = config.pml_size - 1
+    last_physical_node = [
+        n - config.pml_size - (1 if is_dual else 0) for n in paraview_grid_shape
+    ]
+    plane_nodes = [paraview_grid_shape[0] // 2, paraview_grid_shape[1] // 2, sheet_node]
+    polylines, pml_tags = [], []
+    for fixed_axis, plane_node in enumerate(plane_nodes):
+        for line_axis in [axis for axis in range(3) if axis != fixed_axis]:
+            other_axis = 3 - fixed_axis - line_axis
+            for other_node in range(node_count[other_axis]):
+                other_in_pml = not (
+                    first_physical_node <= other_node <= last_physical_node[other_axis]
+                )
+                for first, last, in_pml in [
+                    (0, first_physical_node, True),
+                    (first_physical_node, last_physical_node[line_axis], other_in_pml),
+                    (last_physical_node[line_axis], node_count[line_axis] - 1, True),
+                ]:
+                    nodes = np.zeros((last - first + 1, 3))
+                    nodes[:, fixed_axis] = plane_node
+                    nodes[:, other_axis] = other_node
+                    nodes[:, line_axis] = np.arange(first, last + 1)
+                    polylines.append(position_km(nodes + shift))
+                    pml_tags.append(float(in_pml))
+    return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
+
+
+def write_paraview_files():
+    for old_file in glob.glob("results/paraview/*.vt[ip]") + glob.glob(
+        "results/paraview/*.pvd"
+    ) + glob.glob("results/paraview/steps/*.vt[ip]"):
+        os.remove(old_file)
+
+    for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
+        write_polylines(f"results/paraview/{name}.vtp", *grid_planes(is_dual))
+    for name, low_node, high_node, in_pml in [
+        (
+            "physical_domain_box",
+            [config.pml_size - 1] * 3,
+            [n - config.pml_size for n in paraview_grid_shape],
+            0.0,
+        ),
+        ("pml_outer_box", [0] * 3, [n - 1 for n in paraview_grid_shape], 1.0),
+    ]:
+        edges = box_edges(position_km(low_node), position_km(high_node))
+        write_polylines(
+            f"results/paraview/{name}.vtp", edges, {"pml": [in_pml] * len(edges)}
+        )
+
+    primal_shape = (paraview_grid_shape[0] - 1, *paraview_grid_shape[1:])
+    write_image_data(
+        "results/paraview/sigma.vti",
+        position_km([0, 0, 0]),
+        {
+            "sigma": np.full((*primal_shape, 3), config.conductivity),
+            "pml": pml_nodes(primal_shape, False),
+        },
+    )
+
+    current_positions = [
+        config.node_positions(
+            paraview_cell_size, [np.arange(n) for n in paraview_grid_shape], offset
+        )
+        for offset in config.electric_offsets
+    ]
+    time_steps = {"E": [], "B": [], "J": []}
+    for sample in range(1, config.step_count + 1):
+        t = sample * config.time_step
+        print(
+            f"snapshot {sample}/{config.step_count}: t = {t * 1e3:.3f} ms", flush=True
+        )
+        fields = np.load(config.fields_file(sample))
+        current_density = np.array(
+            [
+                config.source_current(*positions, t, paraview_cell_size)[component]
+                for component, positions in enumerate(current_positions)
+            ]
+        )
+        for name, values, is_dual in [
+            ("E", fields["E"][:, :-1] * 1e3, False),
+            ("B", fields["B"][:, :-1, :-1, :-1] * 1e9, True),
+            ("J", current_density[:, :-1], False),
+        ]:
+            file_name = f"steps/{name}_{sample:04d}.vti"
+            write_image_data(
+                f"results/paraview/{file_name}",
+                position_km([0.5 if is_dual else 0] * 3),
+                {
+                    name: np.moveaxis(values, 0, -1),
+                    "pml": pml_nodes(values.shape[1:], is_dual),
+                },
+            )
+            time_steps[name].append((t, file_name))
+
+    for name, steps in time_steps.items():
+        with open(f"results/paraview/{name}.pvd", "w") as collection:
+            collection.write(
+                '<?xml version="1.0"?>\n<VTKFile type="Collection" version="0.1">\n<Collection>\n'
+                + "".join(
+                    f'<DataSet timestep="{t}" file="{file_name}"/>\n'
+                    for t, file_name in steps
+                )
+                + "</Collection>\n</VTKFile>\n"
+            )
+
+
+if __name__ == "__main__":
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs("results/figures", exist_ok=True)
+    os.makedirs("results/paraview/steps", exist_ok=True)
+    convergence_study()
+    write_paraview_files()
