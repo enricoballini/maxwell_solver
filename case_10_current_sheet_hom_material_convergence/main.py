@@ -1,4 +1,3 @@
-import math
 import os
 import sys
 import time
@@ -7,58 +6,28 @@ import config
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.simFDTD import reset_gpuDevice, simFDTD  # noqa: E402
+from src import fdtd  # noqa: E402
 
 
-def TypeInt(x):
-    x = np.int32(x)
-    return x
-
-
-def TypeReal(x):
-    x = np.single(x)
-    return x
-
-
-def create_simulation(cell_size, time_step, step_count, grid_shape):
-    P = simFDTD("CreateSimulation")
-    simFDTD(
-        "SetPML", P, TypeInt([config.pml_layer_count, 0]), TypeReal([config.alpha_max])
+def create_simulation(cell_size, time_step, grid_shape):
+    simulation = fdtd.create_simulation()
+    fdtd.set_pml(
+        simulation,
+        config.pml_layer_count,
+        config.alpha_max,
+        first_ex_edge_with_pml_memory=0,
     )
-    simFDTD(
-        "SetConst",
-        P,
-        TypeReal([config.center_frequency, cell_size, time_step]),
-        TypeInt([step_count, *grid_shape, config.antenna_count]),
-    )
-    # flags 1-3: conductivity, 4-6: relative permittivity, each for Ex, Ey, Ez
-    for flag, value in enumerate(
-        [config.conductivity] * 3 + [config.relative_permittivity] * 3, start=1
-    ):
-        simFDTD(
-            "UpdateMaterial",
-            P,
-            TypeInt(flag),
-            TypeReal(np.full(math.prod(grid_shape), value)),
-        )
-    simFDTD("ReadySimulation", P)
-    simFDTD("UpdateCuda", P)
-    simFDTD("ResetFieldAll", P)
-    return P
+    fdtd.set_grid(simulation, cell_size, time_step, grid_shape)
+    for axis in "xyz":
+        fdtd.set_conductivity(simulation, axis, config.conductivity)
+        fdtd.set_relative_permittivity(simulation, axis, config.relative_permittivity)
+    fdtd.prepare_time_stepping(simulation)
+    return simulation
 
 
-def read_vector_field(P, grid_shape, flags):
+def read_vector_field(simulation, field_symbol):
     return np.array(
-        [
-            np.reshape(
-                simFDTD(
-                    "OutputVis", P, np.uint32(math.prod(grid_shape)), np.int32(flag)
-                ),
-                grid_shape,
-                order="F",
-            )
-            for flag in flags
-        ]
+        [fdtd.read_field(simulation, field_symbol + axis) for axis in "xyz"]
     )
 
 
@@ -73,23 +42,22 @@ def run_simulation(space_refinement, time_refinement, save_full_fields=False):
         config.node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
         for offset in config.electric_offsets
     ]
-    whole_grid = TypeInt([bound for n in grid_shape for bound in (0, n - 1)])
     error_region = np.ix_(range(3), *config.error_nodes(space_refinement))
 
-    P = create_simulation(cell_size, time_step, step_count, grid_shape)
+    simulation = create_simulation(cell_size, time_step, grid_shape)
     E_samples, B_samples = [], []
     tic = time.time()
     for step in range(step_count + 1):
         is_sample = step > 0 and step % time_refinement == 0
         if is_sample:
-            previous_H = read_vector_field(P, grid_shape, [4, 5, 6])  # H^{n-1/2}
-        simFDTD("UpdateH_All", P)
-        simFDTD("UpdateH_PML", P)
+            previous_H = read_vector_field(simulation, "H")  # H^{n-1/2}
+        fdtd.update_magnetic_field(simulation)
+        fdtd.add_pml_correction_to_magnetic_field(simulation)
         if is_sample:
-            E = read_vector_field(P, grid_shape, [1, 2, 3])  # E^n
+            E = read_vector_field(simulation, "E")  # E^n
             B = (  # B^n
                 config.vacuum_permeability
-                * (previous_H + read_vector_field(P, grid_shape, [4, 5, 6]))
+                * (previous_H + read_vector_field(simulation, "H"))
                 / 2
             )
             E_samples.append(E[error_region][:, 0])
@@ -102,21 +70,17 @@ def run_simulation(space_refinement, time_refinement, save_full_fields=False):
                 )
         if step == step_count:
             break
-        simFDTD("UpdateE_All", P)
-        simFDTD("UpdateE_PML", P)
+        fdtd.update_electric_field(simulation)
+        fdtd.add_pml_correction_to_electric_field(simulation)
         for component, positions in enumerate(current_positions):
             current_density = config.source_current(  # J^{n+1/2}
                 *positions, (step + 0.5) * time_step, cell_size
             )[component]
             if current_density.any():
-                simFDTD(
-                    "AddCurrents",
-                    P,
-                    TypeInt(component + 1),
-                    whole_grid,
-                    TypeReal(current_density.flatten(order="F")),
+                fdtd.add_current_density(
+                    simulation, "xyz"[component], (0, 0, 0), current_density
                 )
-    simFDTD("DeleteSimulation", P)
+    fdtd.delete_simulation(simulation)
 
     np.savez(
         config.run_file(space_refinement, time_refinement), E=E_samples, B=B_samples
@@ -129,7 +93,7 @@ def run_simulation(space_refinement, time_refinement, save_full_fields=False):
 
 
 if __name__ == "__main__":
-    reset_gpuDevice()
+    fdtd.reset_gpu()
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
@@ -142,6 +106,6 @@ if __name__ == "__main__":
         run_simulation(config.time_study_space_refinement, time_refinement)
     print("Elapsed time is %f seconds." % (time.time() - tic))
 
-    reset_gpuDevice()
+    fdtd.reset_gpu()
 
     print("Done!")

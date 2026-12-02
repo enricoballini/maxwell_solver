@@ -1,5 +1,4 @@
 import json
-import math
 import os
 import sys
 import time
@@ -9,28 +8,10 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.simFDTD import simFDTD, reset_gpuDevice  # noqa: E402
+from src import fdtd  # noqa: E402
 
 
 from pdb import set_trace as st
-
-
-def FDTD_solver(P, timeSteps, FullGPU):
-    for i in range(0, timeSteps):
-        simFDTD("UpdateH_All", P)
-        simFDTD("UpdateH_PML", P)
-        simFDTD("UpdateE_All", P)
-        simFDTD("UpdateE_PML", P)
-
-
-def TypeInt(x):
-    x = np.int32(x)
-    return x
-
-
-def TypeReal(x):
-    x = np.single(x)
-    return x
 
 
 def sinusoidal_projection(latitude, longitude):
@@ -93,7 +74,7 @@ def create_source(step_count, time_step, current_peak, current_peak_time, curren
 
 
 if __name__ == "__main__":
-    reset_gpuDevice()
+    fdtd.reset_gpu()
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
     source_current = create_source(
@@ -119,49 +100,34 @@ if __name__ == "__main__":
     )
 
     # FDTD
-    P = simFDTD("CreateSimulation")
-    simFDTD("SetPML", P, TypeInt([config.pml_size, 0]), TypeReal([config.alpha_max]))
-    simFDTD(
-        "SetConst",
-        P,
-        TypeReal([config.center_frequency, config.cell_size, config.time_step]),
-        TypeInt([config.step_count, *config.grid_shape, config.antenna_count]),
+    simulation = fdtd.create_simulation()
+    fdtd.set_pml(
+        simulation,
+        config.pml_size,
+        config.alpha_max,
+        first_ex_edge_with_pml_memory=0,
     )
+    fdtd.set_grid(simulation, config.cell_size, config.time_step, config.grid_shape)
+    fdtd.set_conductivity(simulation, "x", sigma_horizontal)
+    fdtd.set_conductivity(simulation, "y", sigma_horizontal)
+    fdtd.set_conductivity(simulation, "z", sigma_vertical)
+    for axis in "xyz":
+        fdtd.set_relative_permittivity(simulation, axis, eps_inf)
+    fdtd.prepare_time_stepping(simulation)
 
-    simFDTD(
-        "UpdateMaterial", P, TypeInt(1), TypeReal(sigma_horizontal.flatten(order="F"))
-    )
-    simFDTD(
-        "UpdateMaterial", P, TypeInt(2), TypeReal(sigma_horizontal.flatten(order="F"))
-    )
-    simFDTD(
-        "UpdateMaterial", P, TypeInt(3), TypeReal(sigma_vertical.flatten(order="F"))
-    )
-    simFDTD("UpdateMaterial", P, TypeInt(4), TypeReal(eps_inf.flatten(order="F")))
-    simFDTD("UpdateMaterial", P, TypeInt(5), TypeReal(eps_inf.flatten(order="F")))
-    simFDTD("UpdateMaterial", P, TypeInt(6), TypeReal(eps_inf.flatten(order="F")))
-
-    simFDTD("ReadySimulation", P)
-
-    simFDTD("UpdateCuda", P)
-
-    simFDTD("ResetFieldAll", P)
     tic = time.time()
     for i in range(0, config.step_count):
-        simFDTD("UpdateH_All", P)
-        simFDTD("UpdateH_PML", P)
-        simFDTD("UpdateE_All", P)
-        simFDTD("UpdateE_PML", P)
-        simFDTD(
-            "AddCurrents",
-            P,
-            TypeInt(config.current_polarization),
-            TypeInt(config.current_indices),
-            TypeReal(
-                np.full(
-                    np.subtract(config.current_indices[1::2], config.current_indices[::2]) + 1,
-                    source_current[i] / config.cell_size**2,  # A/m^2
-                )
+        fdtd.update_magnetic_field(simulation)
+        fdtd.add_pml_correction_to_magnetic_field(simulation)
+        fdtd.update_electric_field(simulation)
+        fdtd.add_pml_correction_to_electric_field(simulation)
+        fdtd.add_current_density(
+            simulation,
+            config.current_axis,
+            config.current_indices[::2],
+            np.full(
+                np.subtract(config.current_indices[1::2], config.current_indices[::2]) + 1,
+                source_current[i] / config.cell_size**2,  # A/m^2
             ),
         )
 
@@ -171,26 +137,19 @@ if __name__ == "__main__":
                 flush=True,
             )
         if np.mod(i, config.snapshot_interval) == 0:
-            n_cells = np.uint32(math.prod(config.grid_shape))
             np.savez(
                 f"results/fields_{i:06d}.npz",
                 step=i,
                 **{
-                    name: np.reshape(
-                        simFDTD("OutputVis", P, n_cells, np.int32(flag)),
-                        config.grid_shape,
-                        order="F",
-                    )
-                    for flag, name in enumerate(
-                        ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"], start=1
-                    )
+                    name: fdtd.read_field(simulation, name)
+                    for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
                 },
             )
 
     print("Elapsed time is %f seconds." % (time.time() - tic))
 
-    simFDTD("DeleteSimulation", P)
+    fdtd.delete_simulation(simulation)
 
-    reset_gpuDevice()
+    fdtd.reset_gpu()
 
     print("Done!")

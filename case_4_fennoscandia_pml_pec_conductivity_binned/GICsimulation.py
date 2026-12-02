@@ -8,31 +8,13 @@ import h5py
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.simFDTD import simFDTD, reset_gpuDevice  # noqa: E402
+from src import fdtd  # noqa: E402
 
 
 from pdb import set_trace as st
 
 
-def FDTD_solver(P, timeSteps, FullGPU):
-    for i in range(0, timeSteps):
-        simFDTD("UpdateH_All", P)
-        simFDTD("UpdateH_PML", P)
-        simFDTD("UpdateE_All", P)
-        simFDTD("UpdateE_PML", P)
-
-
-def TypeInt(x):
-    x = np.int32(x)
-    return x
-
-
-def TypeReal(x):
-    x = np.single(x)
-    return x
-
-
-reset_gpuDevice()
+fdtd.reset_gpu()
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 # No plots here (the cluster has no graphics): the data go to results/ (made by run.sh), GICpostprocess.py turns them into ParaView files
 
@@ -43,7 +25,6 @@ eps0 = 1 / clight**2 / mu0
 unit = 10**3
 delX = 10 * unit
 delT = 0.99 * delX / (math.sqrt(3) * clight)
-fctr = 5.5e9
 timeSteps = 300000
 distancePML = 10
 
@@ -65,21 +46,17 @@ np.savez("results/source.npz", dt=dt, g=g[0:timeSteps])  # the part of g the sol
 constSim = SimpleNamespace()
 constSim.delX = delX
 constSim.delT = delT
-constSim.fctr = fctr
 constSim.timeSteps = timeSteps
 
 constSim.Dim = [230, 260, 30]
-numAnts = 0
 ####save path
 flag_plot = 1
 
 # --------------------project_FDTD_3D-----------------------
 pml_size = 10
-freqRes = [constSim.fctr, delX, delT]
 extend_dimX = constSim.Dim[0] + 2 * pml_size
 extend_dimY = constSim.Dim[1] + 2 * pml_size
 extend_dimZ = constSim.Dim[2] + 2 * pml_size
-TimeDim = [timeSteps, extend_dimX, extend_dimY, extend_dimZ, numAnts]
 
 # # # #  Extend Dielectric profile for the CPML boundary condition
 
@@ -118,68 +95,50 @@ np.savez(
 
 
 # FDTD
-P = simFDTD("CreateSimulation")
-simFDTD("SetPML", P, TypeInt([pml_size, 0]), TypeReal([1e-8]))
-simFDTD("SetConst", P, TypeReal(freqRes), TypeInt(TimeDim))
-
-
-simFDTD("UpdateMaterial", P, TypeInt(1), TypeReal(sigma_sx.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(2), TypeReal(sigma_sy.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(3), TypeReal(sigma_sz.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(4), TypeReal(eps_infx.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(5), TypeReal(eps_infy.flatten(order="F")))
-simFDTD("UpdateMaterial", P, TypeInt(6), TypeReal(eps_infz.flatten(order="F")))
-
-simFDTD("ReadySimulation", P)
-antdatasize = numAnts * timeSteps
-
-
-simFDTD("UpdateCuda", P)
-
-simFDTD("ResetFieldAll", P)
+simulation = fdtd.create_simulation()
+fdtd.set_pml(simulation, pml_size, 1e-8, first_ex_edge_with_pml_memory=0)
+fdtd.set_grid(simulation, delX, delT, (extend_dimX, extend_dimY, extend_dimZ))
+fdtd.set_conductivity(simulation, "x", sigma_sx)
+fdtd.set_conductivity(simulation, "y", sigma_sy)
+fdtd.set_conductivity(simulation, "z", sigma_sz)
+fdtd.set_relative_permittivity(simulation, "x", eps_infx)
+fdtd.set_relative_permittivity(simulation, "y", eps_infy)
+fdtd.set_relative_permittivity(simulation, "z", eps_infz)
+fdtd.prepare_time_stepping(simulation)
 tic = time.time()
 for i in range(0, timeSteps):
-    simFDTD("UpdateH_All", P)
-    simFDTD("UpdateH_PML", P)
-    simFDTD("UpdateE_All", P)
-    simFDTD("UpdateE_PML", P)
-    simFDTD(
-        "AddCurrents",
-        P,
-        TypeInt(1),
-        TypeInt(current_indices),
-        TypeReal(
-            np.full(
-                np.subtract(current_indices[1::2], current_indices[::2]) + 1,
-                g[i] / delX**2,  # A/m^2
-            )
+    fdtd.update_magnetic_field(simulation)
+    fdtd.add_pml_correction_to_magnetic_field(simulation)
+    fdtd.update_electric_field(simulation)
+    fdtd.add_pml_correction_to_electric_field(simulation)
+    fdtd.add_current_density(
+        simulation,
+        "x",
+        current_indices[::2],
+        np.full(
+            np.subtract(current_indices[1::2], current_indices[::2]) + 1,
+            g[i] / delX**2,  # A/m^2
         ),
     )
 
     if np.mod(i, 1000) == 0:
         print(f"step {i}/{timeSteps}, elapsed {time.time() - tic:.1f} s", flush=True)
     if np.mod(i, 10000) == 0:
-        shape = [extend_dimX, extend_dimY, extend_dimZ]
-        n_cells = np.uint32(extend_dimX * extend_dimY * extend_dimZ)
         np.savez(
             f"results/fields_{i:06d}.npz",
             step=i,
             **{
-                name: np.reshape(
-                    simFDTD("OutputVis", P, n_cells, np.int32(flag)), shape, order="F"
-                )
-                for flag, name in enumerate(
-                    ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"], start=1
-                )
+                name: fdtd.read_field(simulation, name)
+                for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
             },
         )
 
 
 print("Elapsed time is %f seconds." % (time.time() - tic))
 
-simFDTD("DeleteSimulation", P)
+fdtd.delete_simulation(simulation)
 
-reset_gpuDevice()
+fdtd.reset_gpu()
 
 
 print("Done!")

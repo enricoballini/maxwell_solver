@@ -162,7 +162,3 @@ time_study_space_refinement = 2
 time_refinements = (2, 4, 8)
 reference_time_refinement = 64
 quadrature_points_reference_solution = 32
-
-# solver
-center_frequency = 5.5e9  # Hz, stored by the solver but unused
-antenna_count = 0

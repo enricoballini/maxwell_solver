@@ -1,1123 +1,434 @@
-
-#define FDTD_UNIFORM_MESH 1
-
-#ifndef SIMULATION_H
-#define SIMULATION_H
-#include "gpu.h"
-#include <iostream>
+#ifndef SIMULATION_CUH
+#define SIMULATION_CUH
+#include "kernels.cuh"
+#include <algorithm>
+#include <initializer_list>
 #include <math.h>
-#include <omp.h>
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef MATLAB_MEX_FILE // defined by mex/mexcuda; the Python build (src/Compile.py) does not use MATLAB
-#include <mex.h>
-#else
-#define mexErrMsgIdAndTxt(id, message) (fprintf(stderr, "%s: %s\n", id, message), exit(1))
-#endif
+#include <vector>
 #ifndef M_PI
 #define M_PI 3.1415926535897
 #endif
-typedef float real;
-constexpr size_t real_size = sizeof(float);
-constexpr size_t NumThreads = 1024;
-constexpr double c = 299792458;
-constexpr double mu0 = 4 * M_PI * 1e-7;
-constexpr double eps0 = 1 / c / c / mu0;
-constexpr double sigma_max = 5.8e7;
 
+using real = float;
+constexpr size_t bytes_per_real = sizeof(real);
+constexpr size_t threads_per_block = 1024;
+constexpr double speed_of_light = 299792458;
+constexpr double vacuum_permeability = 4 * M_PI * 1e-7;
+constexpr double vacuum_permittivity = 1 / speed_of_light / speed_of_light / vacuum_permeability;
+
+[[noreturn]] inline void exit_with_error(const char *message)
+{
+  fprintf(stderr, "%s\n", message);
+  exit(1);
+}
+
+inline size_t blocks_for(size_t thread_count)
+{
+  return (thread_count + threads_per_block - 1) / threads_per_block;
+}
+
+// Order of the calls: set_pml (optional) and set_grid, set_conductivity and set_relative_permittivity
+// (optional, default 0 and 1), prepare_time_stepping, then the time steps.
 class simulation
 {
 public:
-  // set coaxial paramters
-  void createMu(real *mu_x, real *mu_y, real *mu_z)
-  {
-    if (init_readysimulation != 1)
-
-      init_mu = 1;
-    real *Cx;
-    real *Cy;
-    real *Cz;
-    cudaMallocHost((void **)&Cx, IJK_Size * real_size);
-    cudaMallocHost((void **)&Cy, IJK_Size * real_size);
-    cudaMallocHost((void **)&Cz, IJK_Size * real_size);
-    cudaMalloc((void **)&Chxe_GPU, IJK_Size * real_size);
-    cudaMalloc((void **)&Chye_GPU, IJK_Size * real_size);
-    cudaMalloc((void **)&Chze_GPU, IJK_Size * real_size);
-
-    for (size_t i = 0; i < IJK_Size; i++)
-    {
-      Cx[i] = delT / mu0 / mu_x[i] / (1 + sigma_m * delT / 2 / mu0 / mu_x[i]) *
-              den_hx[i];
-    }
-    cudaMemcpyAsync(Chxe_GPU, Cx, IJK_Size * real_size, cudaMemcpyHostToDevice,
-                    stream);
-    for (size_t i = 0; i < IJK_Size; i++)
-    {
-      Cy[i] = delT / mu0 / mu_y[i] / (1 + sigma_m * delT / 2 / mu0 / mu_y[i]) *
-              den_hx[i];
-    }
-    cudaMemcpyAsync(Chye_GPU, Cy, IJK_Size * real_size, cudaMemcpyHostToDevice,
-                    stream);
-    for (size_t i = 0; i < IJK_Size; i++)
-    {
-      Cz[i] = delT / mu0 / mu_z[i] / (1 + sigma_m * delT / 2 / mu0 / mu_z[i]) *
-              den_hx[i];
-    }
-    cudaMemcpyAsync(Chze_GPU, Cz, IJK_Size * real_size, cudaMemcpyHostToDevice,
-                    stream);
-    cudaStreamSynchronize(stream);
-    cudaFreeHost(Cx);
-    cudaFreeHost(Cy);
-    cudaFreeHost(Cz);
-  }
-
-  // Constructor: default parameters and CUDA stream
-  simulation()
-  {
-    init_mu = 0;
-    block_size = 32;
-    pml_size = 10;
-    alpha_max = 1e-8;
-    first_x_index_of_Ex_pml_memory = 1;
-    cudaStreamCreate(&stream);
-  }
-  // PML cells, first x index of the Ex memory in the y- and z-layers, alpha_max; before setConst
-  void setPML(int *cellsAndFirstXIndex, real *alphaMax)
-  {
-    pml_size = cellsAndFirstXIndex[0];
-    first_x_index_of_Ex_pml_memory = cellsAndFirstXIndex[1];
-    alpha_max = alphaMax[0];
-  }
-  // PEC on all six boundary faces: curl coefficient 0 on every tangential E edge of a face, so E stays 0
-  // there under the field updates and the sources. Also 0 on the unused entries behind the far faces.
-  void zeroCurlCoefficientsOnPECFaces()
-  {
-    for (size_t k = 0; k < Kmax; k++)
-      for (size_t j = 0; j < Jmax; j++)
-        for (size_t i = 0; i < Imax; i++)
-        {
-          const size_t index = i + j * Imax + k * Imax * Jmax;
-          const bool on_x_face = i == 0 || i == Imax - 1;
-          const bool on_y_face = j == 0 || j == Jmax - 1;
-          const bool on_z_face = k == 0 || k == Kmax - 1;
-          if (on_y_face || on_z_face || i == Imax - 1)
-            Cexh[index] = 0;
-          if (on_x_face || on_z_face || j == Jmax - 1)
-            Ceyh[index] = 0;
-          if (on_x_face || on_y_face || k == Kmax - 1)
-            Cezh[index] = 0;
-        }
-  }
-  // set constant parameters
-  void setConst(real *freqRes, int *TimeDim)
-  {
-    if (init_const)
-      mexErrMsgIdAndTxt("simFDTD:AlreadyInitialized", "SetConst: already called.");
-    fctr = freqRes[0];
-    delX = freqRes[1];
-    delT = freqRes[2];
-    poly_m = 3;
-    alpha_m = 1.0;
-    sig_max = 0.8 * (poly_m + 1.0) / (sqrt(mu0 / eps0) * delX);
-    kappa_max = 1.0;
-    max_TimeSteps = TimeDim[0];
-    Imax = TimeDim[1];
-    Jmax = TimeDim[2];
-    Kmax = TimeDim[3];
-    numAnt = TimeDim[4];
-    // PML thickness in each direction
-    IJ_Size = Imax * Jmax;
-    IJK_Size = Imax * Jmax * Kmax;
-    NumBlocks = (IJK_Size + NumThreads - 1) / NumThreads;
-
-    size_x = pml_size * Jmax * Kmax;
-    size_y = Imax * pml_size * Kmax;
-    size_z = Imax * Jmax * pml_size;
-    gridsize_x = (2 * size_x + NumThreads - 1) / NumThreads;
-    gridsize_y = (2 * size_y + NumThreads - 1) / NumThreads;
-    gridsize_z = (2 * size_z + NumThreads - 1) / NumThreads;
-
-    init_const = 1;
-    cudaMallocHost((void **)&eps_infx, IJK_Size * real_size);
-    cudaMallocHost((void **)&eps_infy, IJK_Size * real_size);
-    cudaMallocHost((void **)&eps_infz, IJK_Size * real_size);
-    cudaMallocHost((void **)&sigma_sx, IJK_Size * real_size);
-    cudaMallocHost((void **)&sigma_sy, IJK_Size * real_size);
-    cudaMallocHost((void **)&sigma_sz, IJK_Size * real_size);
-
-    std::fill(eps_infx, eps_infx + IJK_Size, 1.0);
-    std::fill(eps_infy, eps_infy + IJK_Size, 1.0);
-    std::fill(eps_infz, eps_infz + IJK_Size, 1.0);
-    std::fill(sigma_sx, sigma_sx + IJK_Size, 0.0);
-    std::fill(sigma_sy, sigma_sy + IJK_Size, 0.0);
-    std::fill(sigma_sz, sigma_sz + IJK_Size, 0.0);
-  }
-
-  // Current density J (A/m^2) at n+1/2 on the edges of one component in the box
-  // ind = [i0, i1, j0, j1, k0, k1] (inclusive): one value per edge of the box, i fastest
-  void addCurrents(int *component, int *ind, real *current_density)
-  {
-    int mode = component[0]; // 1 for x, 2 for y, 3 for z
-    int i0 = ind[0];
-    int i1 = ind[1];
-    int j0 = ind[2];
-    int j1 = ind[3];
-    int k0 = ind[4];
-    int k1 = ind[5];
-    if (i0 < 0 || j0 < 0 || k0 < 0 || i1 < i0 || j1 < j0 || k1 < k0 ||
-        i1 >= (int)Imax || j1 >= (int)Jmax || k1 >= (int)Kmax)
-      mexErrMsgIdAndTxt("simFDTD:InvalidInput", "AddCurrents: box not inside the grid.");
-    size_t total = (size_t)(i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1);
-    size_t numBlocks = (total + NumThreads - 1) / NumThreads;
-    cudaMemcpyAsync(current_density_GPU, current_density, total * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaStreamSynchronize(stream); // the caller may overwrite current_density on return
-    if (mode == 1)
-    {
-      AddSource_GPU_3D_1DThread<<<numBlocks, NumThreads, 0, stream>>>(
-          Ex_GPU, Cexh_GPU, current_density_GPU, delX, Imax, Jmax, Kmax,
-          i0, i1, j0, j1, k0, k1);
-    }
-    else if (mode == 2)
-    {
-      AddSource_GPU_3D_1DThread<<<numBlocks, NumThreads, 0, stream>>>(
-          Ey_GPU, Ceyh_GPU, current_density_GPU, delX, Imax, Jmax, Kmax,
-          i0, i1, j0, j1, k0, k1);
-    }
-    else if (mode == 3)
-    {
-      AddSource_GPU_3D_1DThread<<<numBlocks, NumThreads, 0, stream>>>(
-          Ez_GPU, Cezh_GPU, current_density_GPU, delX, Imax, Jmax, Kmax,
-          i0, i1, j0, j1, k0, k1);
-    }
-  }
-
-  void updateMaterial(int *flag, real *values)
-  {
-    if (flag[0] == 1)
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        sigma_sx[i] = values[i];
-      }
-    else if (flag[0] == 2)
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        sigma_sy[i] = values[i];
-      }
-    else if (flag[0] == 3)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        sigma_sz[i] = values[i];
-      }
-    }
-    else if (flag[0] == 4)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        eps_infx[i] = values[i];
-      }
-    }
-    else if (flag[0] == 5)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        eps_infy[i] = values[i];
-      }
-    }
-    else if (flag[0] == 6)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        eps_infz[i] = values[i];
-      }
-    }
-  }
-
-  void updateH_All()
-  {
-    if (init_mu == 1)
-    {
-      GPU_updateH_Full<<<NumBlocks, NumThreads, 0, stream>>>(
-          Hx_GPU, Hy_GPU, Hz_GPU, Ex_GPU, Ey_GPU, Ez_GPU, Chxe_GPU, Chye_GPU,
-          Chze_GPU, Imax, Jmax, Kmax, IJ_Size);
-    }
-    else
-    {
-      GPU_updateH<<<NumBlocks, NumThreads, 0, stream>>>(
-          Hx_GPU, Hy_GPU, Hz_GPU, Ex_GPU, Ey_GPU, Ez_GPU, Chxh, Chxe, Imax,
-          Jmax, Kmax, IJ_Size);
-    }
-  }
-  void updateE_All()
-  {
-    GPU_updateE<<<NumBlocks, NumThreads, 0, stream>>>(
-        Ex_GPU, Ey_GPU, Ez_GPU, Cexe_GPU, Cexh_GPU, Ceye_GPU, Ceyh_GPU,
-        Ceze_GPU, Cezh_GPU, Hx_GPU, Hy_GPU, Hz_GPU, Imax, Jmax, Kmax, IJ_Size);
-  }
-  void updateH_PML()
-  {
-    GPU_updateHPmlY<<<gridsize_y, NumThreads, 0, stream>>>(
-        Hx_GPU, Hz_GPU, Ex_GPU, Ez_GPU, psi_Hxy_GPU, psi_Hzy_GPU, b_Hx_GPU,
-        c_Hx_GPU, pml_size, Che, delX, Imax, Jmax, Kmax, IJ_Size);
-    GPU_updateHPmlX<<<gridsize_x, NumThreads, 0, stream>>>(
-        Hy_GPU, Hz_GPU, Ey_GPU, Ez_GPU, psi_Hyx_GPU, psi_Hzx_GPU, b_Hx_GPU,
-        c_Hx_GPU, pml_size, Che, delX, Imax, Jmax, Kmax, IJ_Size);
-    GPU_updateHPmlZ<<<gridsize_z, NumThreads, 0, stream>>>(
-        Hx_GPU, Hy_GPU, Ex_GPU, Ey_GPU, psi_Hxz_GPU, psi_Hyz_GPU, b_Hx_GPU,
-        c_Hx_GPU, pml_size, Che, delX, Imax, Jmax, Kmax, IJ_Size);
-  }
-  void updateE_PML()
-  {
-    GPU_updateEPmlY<<<gridsize_y, NumThreads, 0, stream>>>(
-        Hx_GPU, Hz_GPU, Ex_GPU, Ez_GPU, psi_Exy_GPU, psi_Ezy_GPU, b_Ex_GPU,
-        c_Ex_GPU, Cexh_GPU, Cezh_GPU, delX, pml_size, Imax, Jmax, Kmax,
-        IJ_Size, first_x_index_of_Ex_pml_memory);
-    GPU_updateEPmlZ<<<gridsize_z, NumThreads, 0, stream>>>(
-        Hx_GPU, Hy_GPU, Ex_GPU, Ey_GPU, psi_Exz_GPU, psi_Eyz_GPU, b_Ex_GPU,
-        c_Ex_GPU, Cexh_GPU, Ceyh_GPU, delX, pml_size, Imax, Jmax, Kmax,
-        IJ_Size, first_x_index_of_Ex_pml_memory);
-    GPU_updateEPmlX<<<gridsize_x, NumThreads, 0, stream>>>(
-        Hy_GPU, Hz_GPU, Ey_GPU, Ez_GPU, psi_Eyx_GPU, psi_Ezx_GPU, b_Ex_GPU,
-        c_Ex_GPU, Ceyh_GPU, Cezh_GPU, delX, pml_size, Imax, Jmax, Kmax,
-        IJ_Size);
-  }
-
-  void outputVis(real *Data, int *flag)
-  {
-    if (flag[0] == 0)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-        Data[i] = sigma_sx[i];
-    }
-    else if (flag[0] == -1)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-        Data[i] = sigma_sy[i];
-    }
-    else if (flag[0] == -2)
-    {
-      for (size_t i = 0; i < IJK_Size; i++)
-        Data[i] = sigma_sz[i];
-    }
-    else if (flag[0] == 1)
-    {
-      cudaMemcpyAsync(Ex, Ex_GPU, (IJK_Size)*real_size, cudaMemcpyDeviceToHost,
-                      stream);
-      cudaStreamSynchronize(stream);
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        Data[i] = Ex[i];
-      }
-    }
-    else if (flag[0] == 2)
-    {
-      cudaMemcpyAsync(Ey, Ey_GPU, (IJK_Size)*real_size, cudaMemcpyDeviceToHost,
-                      stream);
-      cudaStreamSynchronize(stream);
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        Data[i] = Ey[i];
-      }
-    }
-    else if (flag[0] == 3)
-    {
-      cudaMemcpyAsync(Ez, Ez_GPU, (IJK_Size)*real_size, cudaMemcpyDeviceToHost,
-                      stream);
-      cudaStreamSynchronize(stream);
-      for (size_t i = 0; i < IJK_Size; i++)
-      {
-        Data[i] = Ez[i];
-      }
-    }
-    // flags 4, 5, 6: Hx, Hy, Hz (used by tests/test_invariants.py)
-    else if (flag[0] == 4)
-    {
-      cudaMemcpyAsync(Data, Hx_GPU, (IJK_Size)*real_size, cudaMemcpyDeviceToHost,
-                      stream);
-      cudaStreamSynchronize(stream);
-    }
-    else if (flag[0] == 5)
-    {
-      cudaMemcpyAsync(Data, Hy_GPU, (IJK_Size)*real_size, cudaMemcpyDeviceToHost,
-                      stream);
-      cudaStreamSynchronize(stream);
-    }
-    else if (flag[0] == 6)
-    {
-      cudaMemcpyAsync(Data, Hz_GPU, (IJK_Size)*real_size, cudaMemcpyDeviceToHost,
-                      stream);
-      cudaStreamSynchronize(stream);
-    }
-  }
-
-  void outputAnt(real *antData)
-  {
-    if (init_antenna == 1)
-    {
-      cudaMemcpyAsync(PortSignal, PortSignal_GPU,
-                      (numAnt * max_TimeSteps) * real_size,
-                      cudaMemcpyDeviceToHost, stream);
-      cudaStreamSynchronize(stream);
-      for (size_t i = 0; i < numAnt * max_TimeSteps; i++)
-      {
-        antData[i] = PortSignal[i];
-      }
-    }
-    else
-    {
-      std::cerr << "Antenna data is not initialized." << std::endl;
-    }
-  }
-
-  void readySimulation()
-  {
-    init_readysimulation = 1;
-    // FDTD parameters for E and H fields
-    // initilization of PML parameters
-    cudaMallocHost(&b_Ex_1, 2 * pml_size * real_size);
-    cudaMalloc((void **)&b_Ex_GPU, 2 * pml_size * real_size);
-    cudaMallocHost(&b_Ex_2, pml_size * real_size);
-    cudaMallocHost(&c_Ex_2, pml_size * real_size);
-    cudaMallocHost(&c_Ex_1, 2 * pml_size * real_size);
-    cudaMalloc((void **)&c_Ex_GPU, 2 * pml_size * real_size);
-
-    alpha_Ex_PML_1 = new real[pml_size];
-    alpha_Ex_PML_2 = new real[pml_size];
-    sig_Ex_PML_1 = new real[pml_size];
-    sig_Ex_PML_2 = new real[pml_size];
-    kappa_Ex_PML_1 = new real[pml_size];
-    kappa_Ex_PML_2 = new real[pml_size];
-
-    cudaMallocHost(&b_Hx_1, 2 * pml_size * real_size);
-    cudaMalloc((void **)&b_Hx_GPU, (2 * pml_size) * real_size);
-    cudaMallocHost(&b_Hx_2, pml_size * real_size);
-    cudaMallocHost(&c_Hx_1, 2 * pml_size * real_size);
-    cudaMalloc((void **)&c_Hx_GPU, (2 * pml_size) * real_size);
-    cudaMallocHost(&c_Hx_2, pml_size * real_size);
-
-    alpha_Hx_PML_1 = new real[pml_size];
-    alpha_Hx_PML_2 = new real[pml_size];
-    sig_Hx_PML_1 = new real[pml_size];
-    sig_Hx_PML_2 = new real[pml_size];
-    kappa_Hx_PML_1 = new real[pml_size];
-    kappa_Hx_PML_2 = new real[pml_size];
-
-    // Uniform Mesh
-    cudaMallocHost(&den_ex, IJK_Size * real_size);
-    cudaMallocHost(&den_hx, IJK_Size * real_size);
-
-    // Non-Uniform Mesh
-    if (FDTD_UNIFORM_MESH != 1)
-    {
-      cudaMallocHost(&den_ey, IJK_Size * real_size);
-      cudaMallocHost(&den_ez, IJK_Size * real_size);
-      cudaMallocHost(&den_hy, IJK_Size * real_size);
-      cudaMallocHost(&den_hz, IJK_Size * real_size);
-    }
-
-    // E-Field
-    // X-dir
-    std::fill(b_Ex_1, b_Ex_1 + 2 * pml_size, 0.0);
-    std::fill(b_Ex_2, b_Ex_2 + pml_size, 0.0);
-    std::fill(c_Ex_2, c_Ex_2 + pml_size, 0.0);
-    std::fill(c_Ex_1, c_Ex_1 + 2 * pml_size, 0.0);
-    std::fill(alpha_Ex_PML_1, alpha_Ex_PML_1 + pml_size, 0.0);
-    std::fill(alpha_Ex_PML_2, alpha_Ex_PML_2 + pml_size, 0.0);
-    std::fill(sig_Ex_PML_1, sig_Ex_PML_1 + pml_size, 0.0);
-    std::fill(sig_Ex_PML_2, sig_Ex_PML_2 + pml_size, 0.0);
-    std::fill(kappa_Ex_PML_1, kappa_Ex_PML_1 + pml_size, 0.0);
-    std::fill(kappa_Ex_PML_2, kappa_Ex_PML_2 + pml_size, 0.0);
-    // H-Field
-    // x-dir
-    std::fill(b_Hx_1, b_Hx_1 + 2 * pml_size, 0.0);
-    std::fill(b_Hx_2, b_Hx_2 + pml_size, 0.0);
-    std::fill(c_Hx_1, c_Hx_1 + 2 * pml_size, 0.0);
-    std::fill(c_Hx_2, c_Hx_2 + pml_size, 0.0);
-    std::fill(alpha_Hx_PML_1, alpha_Hx_PML_1 + pml_size, 0.0);
-    std::fill(alpha_Hx_PML_2, alpha_Hx_PML_2 + pml_size, 0.0);
-    std::fill(sig_Hx_PML_1, sig_Hx_PML_1 + pml_size, 0.0);
-    std::fill(sig_Hx_PML_2, sig_Hx_PML_2 + pml_size, 0.0);
-    std::fill(kappa_Hx_PML_1, kappa_Hx_PML_1 + pml_size, 0.0);
-    std::fill(kappa_Hx_PML_2, kappa_Hx_PML_2 + pml_size, 0.0);
-    // Denominators for the update equations
-
-    // Uniform Mesh
-    std::fill(den_ex, den_ex + IJK_Size, 0.0);
-    std::fill(den_hx, den_hx + IJK_Size, 0.0);
-
-    // Non-Uniform Mesh
-    if (FDTD_UNIFORM_MESH != 1)
-    {
-      std::fill(den_ey, den_ey + IJK_Size, 0.0);
-      std::fill(den_ez, den_ez + IJK_Size, 0.0);
-      std::fill(den_hy, den_hy + IJK_Size, 0.0);
-      std::fill(den_hz, den_hz + IJK_Size, 0.0);
-    }
-
-
-    // Set CPML coefficients
-    for (size_t i = 0; i < pml_size; i++)
-    {
-      sig_Ex_PML_1[i] =
-          sig_max * pow(((pml_size - i - 1) / (pml_size - 1.0)), poly_m);
-      alpha_Ex_PML_1[i] =
-          alpha_max * pow(((i + 1 - 1.0) / (pml_size - 1.0)), alpha_m);
-      kappa_Ex_PML_1[i] =
-          1.0 + (kappa_max - 1.0) *
-                    pow(((pml_size - i - 1) / (pml_size - 1.0)), poly_m);
-      b_Ex_1[i] =
-          exp(-(sig_Ex_PML_1[i] / kappa_Ex_PML_1[i] + alpha_Ex_PML_1[i]) *
-              delT / eps0);
-      if ((sig_Ex_PML_1[i] == 0.0) && (alpha_Ex_PML_1[i] == 0.0) &&
-          ((i + 1) == (pml_size - 1)))
-        c_Ex_1[i] = 0.0;
-      else
-        c_Ex_1[i] = sig_Ex_PML_1[i] / kappa_Ex_PML_1[i] /
-                    (sig_Ex_PML_1[i] + kappa_Ex_PML_1[i] * alpha_Ex_PML_1[i]) *
-                    (b_Ex_1[i] - 1.0);
-    }
-
-    // Hx part
-    for (size_t i = 0; i < pml_size - 1; i++)
-    {
-      sig_Hx_PML_1[i] =
-          sig_max * pow(((pml_size - i - 1 - 0.5) / (pml_size - 1.0)), poly_m);
-      alpha_Hx_PML_1[i] =
-          alpha_max * pow(((i + 1 - 0.5) / (pml_size - 1.0)), alpha_m);
-      kappa_Hx_PML_1[i] =
-          1.0 + (kappa_max - 1.0) *
-                    pow(((pml_size - i - 1 - 0.5) / (pml_size - 1.0)), poly_m);
-      b_Hx_1[i] =
-          exp(-(sig_Hx_PML_1[i] / kappa_Hx_PML_1[i] + alpha_Hx_PML_1[i]) *
-              delT / eps0);
-      c_Hx_1[i] = sig_Hx_PML_1[i] / kappa_Hx_PML_1[i] /
-                  (sig_Hx_PML_1[i] + kappa_Hx_PML_1[i] * alpha_Hx_PML_1[i]) *
-                  (b_Hx_1[i] - 1.0);
-    }
-
-    // PML2 for x dir
-    // Ex part
-    for (size_t i = 0; i < pml_size; i++)
-    {
-      sig_Ex_PML_2[i] =
-          sig_max * pow(((pml_size - i - 1) / (pml_size - 1.0)), poly_m);
-      alpha_Ex_PML_2[i] =
-          alpha_max * pow(((i + 1 - 1.0) / (pml_size - 1.0)), alpha_m);
-      kappa_Ex_PML_2[i] =
-          1.0 + (kappa_max - 1.0) *
-                    pow(((pml_size - i - 1) / (pml_size - 1.0)), poly_m);
-      b_Ex_2[pml_size - i - 1] =
-          exp(-(sig_Ex_PML_2[i] / kappa_Ex_PML_2[i] + alpha_Ex_PML_2[i]) *
-              delT / eps0);
-      if ((sig_Ex_PML_2[i] == 0.0) && (alpha_Ex_PML_2[i] == 0.0) &&
-          ((i + 1) == (pml_size - 1)))
-        c_Ex_2[pml_size - i - 1] = 0.0;
-      else
-        c_Ex_2[pml_size - i - 1] =
-            sig_Ex_PML_2[i] / kappa_Ex_PML_2[i] /
-            (sig_Ex_PML_2[i] + kappa_Ex_PML_2[i] * alpha_Ex_PML_2[i]) *
-            (b_Ex_2[pml_size - i - 1] - 1.0);
-    }
-
-    // Hx part
-    for (size_t i = 0; i < pml_size - 1; i++)
-    {
-      sig_Hx_PML_2[i] =
-          sig_max * pow(((pml_size - i - 1 - 0.5) / (pml_size - 1.0)), poly_m);
-      alpha_Hx_PML_2[i] =
-          alpha_max * pow(((i + 1 - 0.5) / (pml_size - 1.0)), alpha_m);
-      kappa_Hx_PML_2[i] =
-          1.0 + (kappa_max - 1.0) *
-                    pow(((pml_size - i - 1 - 0.5) / (pml_size - 1.0)), poly_m);
-      b_Hx_2[pml_size - i - 1] =
-          exp(-(sig_Hx_PML_2[i] / kappa_Hx_PML_2[i] + alpha_Hx_PML_2[i]) *
-              delT / eps0);
-      c_Hx_2[pml_size - i - 1] =
-          sig_Hx_PML_2[i] / kappa_Hx_PML_2[i] /
-          (sig_Hx_PML_2[i] + kappa_Hx_PML_2[i] * alpha_Hx_PML_2[i]) *
-          (b_Hx_2[pml_size - i - 1] - 1.0);
-    }
-    for (size_t i = 0; i < pml_size; i++)
-    {
-      b_Ex_1[pml_size + i] = b_Ex_2[i];
-      c_Ex_1[pml_size + i] = c_Ex_2[i];
-    }
-
-    for (size_t i = 0; i < pml_size - 1; i++)
-    {
-      b_Hx_1[pml_size + i] = b_Hx_2[i + 1];
-      c_Hx_1[pml_size + i] = c_Hx_2[i + 1];
-    }
-
-    cudaMemcpyAsync(b_Hx_GPU, b_Hx_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(c_Hx_GPU, c_Hx_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(b_Ex_GPU, b_Ex_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(c_Ex_GPU, c_Ex_1, 2 * pml_size * real_size,
-                    cudaMemcpyHostToDevice, stream);
-
-
-    cudaMallocHost(&Cexe, IJK_Size * real_size);
-    cudaMallocHost(&Ceye, IJK_Size * real_size);
-    cudaMallocHost(&Ceze, IJK_Size * real_size);
-    cudaMallocHost(&Cexh, IJK_Size * real_size);
-    cudaMallocHost(&Ceyh, IJK_Size * real_size);
-    cudaMallocHost(&Cezh, IJK_Size * real_size);
-    std::fill(Cexe, Cexe + IJK_Size, 0.0);
-    std::fill(Ceye, Ceye + IJK_Size, 0.0);
-    std::fill(Ceze, Ceze + IJK_Size, 0.0);
-    std::fill(Cexh, Cexh + IJK_Size, 0.0);
-    std::fill(Ceyh, Ceyh + IJK_Size, 0.0);
-    std::fill(Cezh, Cezh + IJK_Size, 0.0);
-    cudaMalloc((void **)&Cexe_GPU, (IJK_Size)*real_size);
-    cudaMalloc((void **)&Ceye_GPU, (IJK_Size)*real_size);
-    cudaMalloc((void **)&Ceze_GPU, (IJK_Size)*real_size);
-    cudaMalloc((void **)&Cexh_GPU, (IJK_Size)*real_size);
-    cudaMalloc((void **)&Ceyh_GPU, (IJK_Size)*real_size);
-    cudaMalloc((void **)&Cezh_GPU, (IJK_Size)*real_size);
-    cudaMemsetAsync(Cexe_GPU, 0, (IJK_Size)*real_size, stream);
-    cudaMemsetAsync(Ceye_GPU, 0, (IJK_Size)*real_size, stream);
-    cudaMemsetAsync(Ceze_GPU, 0, (IJK_Size)*real_size, stream);
-    cudaMemsetAsync(Cexh_GPU, 0, (IJK_Size)*real_size, stream);
-    cudaMemsetAsync(Ceyh_GPU, 0, (IJK_Size)*real_size, stream);
-    cudaMemsetAsync(Cezh_GPU, 0, (IJK_Size)*real_size, stream);
-
-    size_t ii = pml_size - 2;
-    for (size_t i = 0; i < Imax - 1; i++)
-    {
-      if (i < pml_size - 1)
-      {
-        for (size_t j = 0; j < Jmax; j++)
-          for (size_t k = 0; k < Kmax; k++)
-            den_hx[i + j * Imax + k * (Imax * Jmax)] =
-                1.0 / (delX * kappa_Hx_PML_1[i]);
-      }
-      else if (i >= Imax - pml_size)
-      {
-        for (size_t j = 0; j < Jmax; j++)
-          for (size_t k = 0; k < Kmax; k++)
-            den_hx[i + j * Imax + k * (Imax * Jmax)] =
-                1.0 / (delX * kappa_Hx_PML_2[ii]);
-        ii = ii - 1;
-      }
-      else
-      {
-        for (size_t j = 0; j < Jmax; j++)
-          for (size_t k = 0; k < Kmax; k++)
-            den_hx[i + j * Imax + k * (Imax * Jmax)] = 1.0 / delX;
-      }
-    }
-
-    ii = pml_size - 1;
-    for (size_t i = 0; i < Imax - 1; i++)
-    {
-      if (i < pml_size)
-      {
-        for (size_t j = 0; j < Jmax; j++)
-          for (size_t k = 0; k < Kmax; k++)
-            den_ex[i + j * Imax + k * (Imax * Jmax)] =
-                1.0 / (delX * kappa_Ex_PML_1[i]);
-      }
-      else if (i >= Imax - pml_size)
-      {
-        for (size_t j = 0; j < Jmax; j++)
-          for (size_t k = 0; k < Kmax; k++)
-            den_ex[i + j * Imax + k * (Imax * Jmax)] =
-                1.0 / (delX * kappa_Ex_PML_2[ii]);
-        ii = ii - 1;
-      }
-      else
-      {
-        for (size_t j = 0; j < Jmax; j++)
-          for (size_t k = 0; k < Kmax; k++)
-            den_ex[i + j * Imax + k * (Imax * Jmax)] = 1.0 / delX;
-      }
-    }
-
-    sigma_m = 0;
-    Chh = (1 - sigma_m * delT / 2 / mu0) / (1 + sigma_m * delT / 2 / mu0);
-    Che = delT / mu0 / (1 + sigma_m * delT / 2 / mu0) / delX;
-    Chxh = Chh;
-    Chyh = Chh;
-    Chzh = Chh;
-    Chxe = Che;
-    Chye = Che;
-    Chze = Che;
-
-    for (size_t i = 0; i < IJK_Size; i++)
-    {
-      Cexe[i] = (2 * eps0 * eps_infx[i] - sigma_sx[i] * delT) /
-                (2 * eps0 * eps_infx[i] + sigma_sx[i] * delT);
-      Ceye[i] = (2 * eps0 * eps_infy[i] - sigma_sy[i] * delT) /
-                (2 * eps0 * eps_infy[i] + sigma_sy[i] * delT);
-      Ceze[i] = (2 * eps0 * eps_infz[i] - sigma_sz[i] * delT) /
-                (2 * eps0 * eps_infz[i] + sigma_sz[i] * delT);
-      Cexh[i] =
-          2 * delT / (2 * eps0 * eps_infx[i] + sigma_sx[i] * delT) * den_ex[i];
-      Ceyh[i] =
-          2 * delT / (2 * eps0 * eps_infy[i] + sigma_sy[i] * delT) * den_ex[i];
-      Cezh[i] =
-          2 * delT / (2 * eps0 * eps_infz[i] + sigma_sz[i] * delT) * den_ex[i];
-    }
-    zeroCurlCoefficientsOnPECFaces();
-
-    cudaMemcpyAsync(Cexe_GPU, Cexe, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Ceye_GPU, Ceye, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Ceze_GPU, Ceze, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Cexh_GPU, Cexh, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Ceyh_GPU, Ceyh, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Cezh_GPU, Cezh, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-
-    // Initialize arrays for antenna record
-    if (init_antenna == 1)
-    {
-      cudaMallocHost(&PortSignal,
-                     numAnt * max_TimeSteps *
-                         real_size); // Pinned memory for asynchronous copy
-      std::fill(PortSignal, PortSignal + numAnt * max_TimeSteps, 0.0);
-      cudaMalloc((void **)&PortSignal_GPU, (numAnt * max_TimeSteps) * real_size);
-      cudaMemsetAsync(PortSignal_GPU, 0, (numAnt * max_TimeSteps) * real_size,
-                      stream);
-    }
-
-    // relase memory
-    delete[] alpha_Ex_PML_1;
-    delete[] alpha_Ex_PML_2;
-    delete[] sig_Ex_PML_1;
-    delete[] sig_Ex_PML_2;
-    delete[] kappa_Ex_PML_1;
-    delete[] kappa_Ex_PML_2;
-    delete[] alpha_Hx_PML_1;
-    delete[] alpha_Hx_PML_2;
-    delete[] sig_Hx_PML_1;
-    delete[] sig_Hx_PML_2;
-    delete[] kappa_Hx_PML_1;
-    delete[] kappa_Hx_PML_2;
-    initField();
-  }
-  void initField()
-  {
-    if (init_field == 1)
-    {
-      printf("Field arrays are already initialized.\n");
-      return;
-    } // Avoid reinitialization if already done
-    init_field = 1;
-    cudaMallocHost(&Ex, IJK_Size * real_size);
-    cudaMallocHost(&Ey, IJK_Size * real_size);
-    cudaMallocHost(&Ez, IJK_Size * real_size);
-    std::fill(Ex, Ex + IJK_Size, 0.0);
-    cudaMalloc((void **)&Ex_GPU, IJK_Size * real_size);
-    cudaMemsetAsync(Ex_GPU, 0, IJK_Size * real_size, stream);
-
-    std::fill(Ey, Ey + IJK_Size, 0.0);
-    cudaMalloc((void **)&Ey_GPU, IJK_Size * real_size);
-    cudaMemsetAsync(Ey_GPU, 0, IJK_Size * real_size, stream);
-
-    std::fill(Ez, Ez + IJK_Size, 0.0);
-    cudaMalloc((void **)&Ez_GPU, IJK_Size * real_size);
-    cudaMemsetAsync(Ez_GPU, 0, IJK_Size * real_size, stream);
-
-    cudaMalloc((void **)&Hx_GPU, IJK_Size * real_size);
-    cudaMemsetAsync(Hx_GPU, 0, IJK_Size * real_size, stream);
-    cudaMalloc((void **)&Hy_GPU, IJK_Size * real_size);
-    cudaMemsetAsync(Hy_GPU, 0, IJK_Size * real_size, stream);
-    cudaMalloc((void **)&Hz_GPU, IJK_Size * real_size);
-    cudaMemsetAsync(Hz_GPU, 0, IJK_Size * real_size, stream);
-
-    cudaMalloc((void **)&psi_Exy_GPU, 2 * size_y * real_size);
-    cudaMemsetAsync(psi_Exy_GPU, 0, 2 * size_y * real_size, stream);
-
-    cudaMalloc((void **)&psi_Exz_GPU, 2 * size_z * real_size);
-    cudaMemsetAsync(psi_Exz_GPU, 0, 2 * size_z * real_size, stream);
-
-    cudaMalloc((void **)&psi_Eyx_GPU, 2 * size_x * real_size);
-    cudaMemsetAsync(psi_Eyx_GPU, 0, 2 * size_x * real_size, stream);
-
-    cudaMalloc((void **)&psi_Eyz_GPU, 2 * size_z * real_size);
-    cudaMemsetAsync(psi_Eyz_GPU, 0, 2 * size_z * real_size, stream);
-
-    cudaMalloc((void **)&psi_Ezx_GPU, 2 * size_x * real_size);
-    cudaMemsetAsync(psi_Ezx_GPU, 0, 2 * size_x * real_size, stream);
-
-    cudaMalloc((void **)&psi_Ezy_GPU, 2 * size_y * real_size);
-    cudaMemsetAsync(psi_Ezy_GPU, 0, 2 * size_y * real_size, stream);
-
-    cudaMalloc((void **)&psi_Hxy_GPU, 2 * size_y * real_size);
-    cudaMemsetAsync(psi_Hxy_GPU, 0, 2 * size_y * real_size, stream);
-
-    cudaMalloc((void **)&psi_Hxz_GPU, 2 * size_z * real_size);
-    cudaMemsetAsync(psi_Hxz_GPU, 0, 2 * size_z * real_size, stream);
-
-    cudaMalloc((void **)&psi_Hyx_GPU, 2 * size_x * real_size);
-    cudaMemsetAsync(psi_Hyx_GPU, 0, 2 * size_x * real_size, stream);
-
-    cudaMalloc((void **)&psi_Hyz_GPU, 2 * size_z * real_size);
-    cudaMemsetAsync(psi_Hyz_GPU, 0, 2 * size_z * real_size, stream);
-
-    cudaMalloc((void **)&psi_Hzx_GPU, 2 * size_x * real_size);
-    cudaMemsetAsync(psi_Hzx_GPU, 0, 2 * size_x * real_size, stream);
-
-    cudaMalloc((void **)&psi_Hzy_GPU, 2 * size_y * real_size);
-    cudaMemsetAsync(psi_Hzy_GPU, 0, 2 * size_y * real_size, stream);
-
-    cudaMalloc((void **)&current_density_GPU, IJK_Size * real_size);
-  }
-
-  void setAntennaLocations(int *locations)
-  {
-    PosCoax = new Antenna[numAnt];
-    coax_ind = new size_t[numAnt];
-    size_t Ax_orig, Ay_orig, Az_orig;
-    for (size_t i = 0; i < numAnt; i++)
-    {
-      Ax_orig = locations[i + 0 * numAnt];
-      Ay_orig = locations[i + 1 * numAnt];
-      Az_orig = locations[i + 2 * numAnt];
-      PosCoax[i].x = pml_size + Ax_orig;
-      PosCoax[i].y = pml_size + Ay_orig;
-      PosCoax[i].z = pml_size + Az_orig;
-      coax_ind[i] = static_cast<size_t>(PosCoax[i].x) + PosCoax[i].y * Imax +
-                    PosCoax[i].z * (Imax * Jmax);
-      printf("Antenna position %d: (%d, %d, %d), coax index=%zu\n", i,
-             PosCoax[i].x, PosCoax[i].y, PosCoax[i].z, coax_ind[i]);
-    }
-
-    init_antenna = 1;
-  }
-  void updateCuda()
-  {
-    for (size_t i = 0; i < IJK_Size; i++)
-    {
-      Cexe[i] = (2 * eps0 * eps_infx[i] - sigma_sx[i] * delT) /
-                (2 * eps0 * eps_infx[i] + sigma_sx[i] * delT);
-      Ceye[i] = (2 * eps0 * eps_infy[i] - sigma_sy[i] * delT) /
-                (2 * eps0 * eps_infy[i] + sigma_sy[i] * delT);
-      Ceze[i] = (2 * eps0 * eps_infz[i] - sigma_sz[i] * delT) /
-                (2 * eps0 * eps_infz[i] + sigma_sz[i] * delT);
-      Cexh[i] =
-          2 * delT / (2 * eps0 * eps_infx[i] + sigma_sx[i] * delT) * den_ex[i];
-      Ceyh[i] =
-          2 * delT / (2 * eps0 * eps_infy[i] + sigma_sy[i] * delT) * den_ex[i];
-      Cezh[i] =
-          2 * delT / (2 * eps0 * eps_infz[i] + sigma_sz[i] * delT) * den_ex[i];
-    }
-    zeroCurlCoefficientsOnPECFaces();
-
-    cudaMemcpyAsync(Cexe_GPU, Cexe, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Ceye_GPU, Ceye, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Ceze_GPU, Ceze, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Cexh_GPU, Cexh, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Ceyh_GPU, Ceyh, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(Cezh_GPU, Cezh, (IJK_Size)*real_size,
-                    cudaMemcpyHostToDevice, stream);
-  }
-  void ResetFieldAll()
-  {
-    cudaMemsetAsync(Ex_GPU, 0, IJK_Size * real_size, stream);
-    cudaMemsetAsync(Ey_GPU, 0, IJK_Size * real_size, stream);
-    cudaMemsetAsync(Ez_GPU, 0, IJK_Size * real_size, stream);
-    cudaMemsetAsync(Hx_GPU, 0, IJK_Size * real_size, stream);
-    cudaMemsetAsync(Hy_GPU, 0, IJK_Size * real_size, stream);
-    cudaMemsetAsync(Hz_GPU, 0, IJK_Size * real_size, stream);
-
-    cudaMemsetAsync(psi_Exy_GPU, 0, 2 * size_y * real_size, stream);
-    cudaMemsetAsync(psi_Ezy_GPU, 0, 2 * size_y * real_size, stream);
-    cudaMemsetAsync(psi_Hxy_GPU, 0, 2 * size_y * real_size, stream);
-    cudaMemsetAsync(psi_Hzy_GPU, 0, 2 * size_y * real_size, stream);
-
-    cudaMemsetAsync(psi_Exz_GPU, 0, 2 * size_z * real_size, stream);
-    cudaMemsetAsync(psi_Eyz_GPU, 0, 2 * size_z * real_size, stream);
-    cudaMemsetAsync(psi_Hxz_GPU, 0, 2 * size_z * real_size, stream);
-    cudaMemsetAsync(psi_Hyz_GPU, 0, 2 * size_z * real_size, stream);
-
-    cudaMemsetAsync(psi_Ezx_GPU, 0, 2 * size_x * real_size, stream);
-    cudaMemsetAsync(psi_Eyx_GPU, 0, 2 * size_x * real_size, stream);
-    cudaMemsetAsync(psi_Hyx_GPU, 0, 2 * size_x * real_size, stream);
-    cudaMemsetAsync(psi_Hzx_GPU, 0, 2 * size_x * real_size, stream);
-  }
+  simulation() { cudaStreamCreate(&stream); }
+  simulation(const simulation &) = delete;
+  simulation &operator=(const simulation &) = delete;
 
   ~simulation()
   {
-    if (init_antenna == 1)
-    {
-      delete[] coax_ind;
-      delete[] PosCoax;
-    }
-    if (init_field == 1)
-    {
-      cudaFree(current_density_GPU);
-      cudaFreeHost(Ex);
-      cudaFreeHost(Ey);
-      cudaFreeHost(Ez);
-      cudaFree(Ex_GPU);
-      cudaFree(Ey_GPU);
-      cudaFree(Ez_GPU);
-      cudaFree(Hx_GPU);
-      cudaFree(Hy_GPU);
-      cudaFree(Hz_GPU);
-
-      cudaFree(psi_Exy_GPU);
-      cudaFree(psi_Exz_GPU);
-      cudaFree(psi_Eyx_GPU);
-
-      cudaFree(psi_Eyz_GPU);
-      cudaFree(psi_Ezx_GPU);
-      cudaFree(psi_Ezy_GPU);
-
-      cudaFree(psi_Hxy_GPU);
-      cudaFree(psi_Hxz_GPU);
-      cudaFree(psi_Hyx_GPU);
-
-      cudaFree(psi_Hyz_GPU);
-      cudaFree(psi_Hzx_GPU);
-      cudaFree(psi_Hzy_GPU);
-    }
-
-    if (init_const == 1)
-    {
-      cudaFreeHost(eps_infx);
-      cudaFreeHost(eps_infy);
-      cudaFreeHost(eps_infz);
-
-      cudaFreeHost(sigma_sx);
-      cudaFreeHost(sigma_sy);
-      cudaFreeHost(sigma_sz);
-    }
-
-    if (init_mu == 1)
-    {
-      cudaFree(Chxe_GPU);
-      cudaFree(Chye_GPU);
-      cudaFree(Chze_GPU);
-    }
-    if (init_readysimulation == 1)
-    {
-      cudaFreeHost(Cexe);
-      cudaFreeHost(Ceye);
-      cudaFreeHost(Ceze);
-      cudaFreeHost(Cexh);
-      cudaFreeHost(Ceyh);
-      cudaFreeHost(Cezh);
-
-      cudaFree(Cexe_GPU);
-      cudaFree(Ceye_GPU);
-      cudaFree(Ceze_GPU);
-      cudaFree(Cexh_GPU);
-      cudaFree(Ceyh_GPU);
-      cudaFree(Cezh_GPU);
-      cudaFreeHost(b_Ex_1);
-      cudaFreeHost(b_Ex_2);
-      cudaFreeHost(c_Ex_2);
-      cudaFreeHost(c_Ex_1);
-      cudaFree(b_Ex_GPU);
-      cudaFree(c_Ex_GPU);
-
-      cudaFreeHost(b_Hx_1);
-      cudaFreeHost(b_Hx_2);
-      cudaFreeHost(c_Hx_1);
-      cudaFreeHost(c_Hx_2);
-
-      cudaFree(b_Hx_GPU);
-      cudaFree(c_Hx_GPU);
-
-      // Uniform Mesh
-      cudaFreeHost(den_ex);
-      cudaFreeHost(den_hx);
-
-      // Non-Uniform Mesh
-      if (FDTD_UNIFORM_MESH != 1)
-      {
-        cudaFreeHost(den_ey);
-        cudaFreeHost(den_ez);
-        cudaFreeHost(den_hy);
-        cudaFreeHost(den_hz);
-      }
-      if (init_antenna == 1)
-      {
-        cudaFreeHost(PortSignal);
-        cudaFree(PortSignal_GPU);
-      }
-    }
+    for (real *device_array :
+         {Ex_device, Ey_device, Ez_device, Hx_device, Hy_device, Hz_device,
+          Ex_decay_device, Ey_decay_device, Ez_decay_device,
+          Ex_curl_H_coefficient_device, Ey_curl_H_coefficient_device, Ez_curl_H_coefficient_device,
+          Ey_pml_memory_in_x_layers_device, Ez_pml_memory_in_x_layers_device,
+          Hy_pml_memory_in_x_layers_device, Hz_pml_memory_in_x_layers_device,
+          Ex_pml_memory_in_y_layers_device, Ez_pml_memory_in_y_layers_device,
+          Hx_pml_memory_in_y_layers_device, Hz_pml_memory_in_y_layers_device,
+          Ex_pml_memory_in_z_layers_device, Ey_pml_memory_in_z_layers_device,
+          Hx_pml_memory_in_z_layers_device, Hy_pml_memory_in_z_layers_device,
+          memory_decay_E_device, derivative_weight_E_device, memory_decay_H_device, derivative_weight_H_device,
+          current_density_device})
+      cudaFree(device_array);
     cudaStreamDestroy(stream);
-  };
+  }
+
+  void set_pml(size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory)
+  {
+    this->pml_layer_count = pml_layer_count;
+    this->pml_alpha_max = pml_alpha_max;
+    this->first_Ex_edge_with_pml_memory = first_Ex_edge_with_pml_memory;
+  }
+
+  void set_grid(real cell_size, real time_step, size_t node_count_x, size_t node_count_y, size_t node_count_z)
+  {
+    if (grid_is_set)
+      exit_with_error("set_grid: already called.");
+    grid_is_set = true;
+    this->cell_size = cell_size;
+    this->time_step = time_step;
+    this->node_count_x = node_count_x;
+    this->node_count_y = node_count_y;
+    this->node_count_z = node_count_z;
+    nodes_per_z_layer = node_count_x * node_count_y;
+    node_count = nodes_per_z_layer * node_count_z;
+    for (int axis = 0; axis < 3; axis++)
+    {
+      relative_permittivity_at_E[axis].assign(node_count, 1.0);
+      conductivity_at_E[axis].assign(node_count, 0.0);
+    }
+  }
+
+  size_t node_count_along(int axis) const
+  {
+    const size_t node_counts[] = {node_count_x, node_count_y, node_count_z};
+    return node_counts[axis];
+  }
+
+  // axis 0, 1, 2: the values at the Ex, Ey, Ez edges, one per node, i fastest
+  void set_conductivity(int axis, const real *values)
+  {
+    if (!grid_is_set)
+      exit_with_error("set_conductivity: call set_grid first.");
+    std::copy(values, values + node_count, conductivity_at_E[axis].begin());
+  }
+
+  void set_relative_permittivity(int axis, const real *values)
+  {
+    if (!grid_is_set)
+      exit_with_error("set_relative_permittivity: call set_grid first.");
+    std::copy(values, values + node_count, relative_permittivity_at_E[axis].begin());
+  }
+
+  // Allocates the fields and the PML memory (all zero) and computes the update coefficients.
+  void prepare_time_stepping()
+  {
+    if (!grid_is_set)
+      exit_with_error("prepare_time_stepping: call set_grid first.");
+    if (time_stepping_is_prepared)
+      exit_with_error("prepare_time_stepping: already called.");
+    time_stepping_is_prepared = true;
+    allocate_fields_and_pml_memory();
+    std::vector<real> kappa_at_E_depth(pml_layer_count);
+    upload_pml_coefficients(kappa_at_E_depth);
+    upload_E_coefficients(kappa_at_E_depth);
+
+    const real magnetic_conductivity = 0;
+    H_decay = (1 - magnetic_conductivity * time_step / 2 / vacuum_permeability) / (1 + magnetic_conductivity * time_step / 2 / vacuum_permeability);
+    H_curl_E_coefficient = time_step / vacuum_permeability / (1 + magnetic_conductivity * time_step / 2 / vacuum_permeability) / cell_size;
+  }
+
+  void update_magnetic_field()
+  {
+    update_magnetic_field_kernel<<<blocks_for(node_count), threads_per_block, 0, stream>>>(
+        Hx_device, Hy_device, Hz_device, Ex_device, Ey_device, Ez_device,
+        H_decay, H_curl_E_coefficient, node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+  }
+
+  void add_pml_correction_to_magnetic_field()
+  {
+    add_pml_correction_to_H_in_y_layers<<<blocks_for(pml_memory_size_y), threads_per_block, 0, stream>>>(
+        Hx_device, Hz_device, Ex_device, Ez_device,
+        Hx_pml_memory_in_y_layers_device, Hz_pml_memory_in_y_layers_device,
+        memory_decay_H_device, derivative_weight_H_device, pml_layer_count, H_curl_E_coefficient, cell_size,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+    add_pml_correction_to_H_in_x_layers<<<blocks_for(pml_memory_size_x), threads_per_block, 0, stream>>>(
+        Hy_device, Hz_device, Ey_device, Ez_device,
+        Hy_pml_memory_in_x_layers_device, Hz_pml_memory_in_x_layers_device,
+        memory_decay_H_device, derivative_weight_H_device, pml_layer_count, H_curl_E_coefficient, cell_size,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+    add_pml_correction_to_H_in_z_layers<<<blocks_for(pml_memory_size_z), threads_per_block, 0, stream>>>(
+        Hx_device, Hy_device, Ex_device, Ey_device,
+        Hx_pml_memory_in_z_layers_device, Hy_pml_memory_in_z_layers_device,
+        memory_decay_H_device, derivative_weight_H_device, pml_layer_count, H_curl_E_coefficient, cell_size,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+  }
+
+  void update_electric_field()
+  {
+    update_electric_field_kernel<<<blocks_for(node_count), threads_per_block, 0, stream>>>(
+        Ex_device, Ey_device, Ez_device,
+        Ex_decay_device, Ex_curl_H_coefficient_device,
+        Ey_decay_device, Ey_curl_H_coefficient_device,
+        Ez_decay_device, Ez_curl_H_coefficient_device,
+        Hx_device, Hy_device, Hz_device, node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+  }
+
+  void add_pml_correction_to_electric_field()
+  {
+    add_pml_correction_to_E_in_y_layers<<<blocks_for(pml_memory_size_y), threads_per_block, 0, stream>>>(
+        Hx_device, Hz_device, Ex_device, Ez_device,
+        Ex_pml_memory_in_y_layers_device, Ez_pml_memory_in_y_layers_device,
+        memory_decay_E_device, derivative_weight_E_device,
+        Ex_curl_H_coefficient_device, Ez_curl_H_coefficient_device, pml_layer_count, cell_size,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory);
+    add_pml_correction_to_E_in_z_layers<<<blocks_for(pml_memory_size_z), threads_per_block, 0, stream>>>(
+        Hx_device, Hy_device, Ex_device, Ey_device,
+        Ex_pml_memory_in_z_layers_device, Ey_pml_memory_in_z_layers_device,
+        memory_decay_E_device, derivative_weight_E_device,
+        Ex_curl_H_coefficient_device, Ey_curl_H_coefficient_device, pml_layer_count, cell_size,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory);
+    add_pml_correction_to_E_in_x_layers<<<blocks_for(pml_memory_size_x), threads_per_block, 0, stream>>>(
+        Hy_device, Hz_device, Ey_device, Ez_device,
+        Ey_pml_memory_in_x_layers_device, Ez_pml_memory_in_x_layers_device,
+        memory_decay_E_device, derivative_weight_E_device,
+        Ey_curl_H_coefficient_device, Ez_curl_H_coefficient_device, pml_layer_count, cell_size,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+  }
+
+  // Current density J (A/m^2) at n+1/2 on the edges of one component (axis 0, 1, 2 for x, y, z)
+  // in the box of nodes that starts at (first_i, first_j, first_k): one value per node of the box, i fastest
+  void add_current_density(int axis, size_t first_i, size_t first_j, size_t first_k,
+                           size_t box_node_count_x, size_t box_node_count_y, size_t box_node_count_z,
+                           const real *current_density)
+  {
+    if (first_i + box_node_count_x > node_count_x || first_j + box_node_count_y > node_count_y ||
+        first_k + box_node_count_z > node_count_z)
+      exit_with_error("add_current_density: box not inside the grid.");
+    const size_t box_node_count = box_node_count_x * box_node_count_y * box_node_count_z;
+    cudaMemcpyAsync(current_density_device, current_density, box_node_count * bytes_per_real,
+                    cudaMemcpyHostToDevice, stream);
+    cudaStreamSynchronize(stream); // the caller may overwrite current_density on return
+    real *const E_component_device[] = {Ex_device, Ey_device, Ez_device};
+    real *const curl_H_coefficient_device[] = {Ex_curl_H_coefficient_device, Ey_curl_H_coefficient_device,
+                                               Ez_curl_H_coefficient_device};
+    add_current_density_kernel<<<blocks_for(box_node_count), threads_per_block, 0, stream>>>(
+        E_component_device[axis], curl_H_coefficient_device[axis], current_density_device, cell_size,
+        node_count_x, node_count_y, node_count_z, first_i, first_j, first_k,
+        box_node_count_x, box_node_count_y, box_node_count_z);
+  }
+
+  // field 0 to 5: Ex, Ey, Ez, Hx, Hy, Hz; destination: one value per node, i fastest
+  void copy_field_to_host(int field, real *destination)
+  {
+    real *const field_device[] = {Ex_device, Ey_device, Ez_device, Hx_device, Hy_device, Hz_device};
+    cudaMemcpyAsync(destination, field_device[field], node_count * bytes_per_real, cudaMemcpyDeviceToHost, stream);
+    cudaStreamSynchronize(stream);
+  }
 
 private:
-  struct Antenna
+  real *allocate_zeros_on_device(size_t length)
   {
-    size_t x;
-    size_t y;
-    size_t z;
-  } *PosDesign, *PosCoax;
-  size_t *coax_ind;
+    real *device_array;
+    cudaMalloc((void **)&device_array, length * bytes_per_real);
+    cudaMemsetAsync(device_array, 0, length * bytes_per_real, stream);
+    return device_array;
+  }
 
-  int init_const = 0;
-  int init_antenna = 0;
-  int init_field = 0;
-  int init_readysimulation = 0;
-  int init_mu = 0;
-  size_t block_size;
-  real *Ex;
-  real *Ey;
-  real *Ez;
-  real *Ex_GPU;
-  real *Ey_GPU;
-  real *Ez_GPU;
-  real *Hx_GPU;
-  real *Hy_GPU;
-  real *Hz_GPU;
+  real *upload(const std::vector<real> &host_array)
+  {
+    real *device_array;
+    cudaMalloc((void **)&device_array, host_array.size() * bytes_per_real);
+    cudaMemcpyAsync(device_array, host_array.data(), host_array.size() * bytes_per_real, cudaMemcpyHostToDevice,
+                    stream);
+    cudaStreamSynchronize(stream);
+    return device_array;
+  }
 
-  real *psi_Exy_GPU;
-  real *psi_Exz_GPU;
-  real *psi_Eyx_GPU;
+  void allocate_fields_and_pml_memory()
+  {
+    for (real **field_device : {&Ex_device, &Ey_device, &Ez_device, &Hx_device, &Hy_device, &Hz_device})
+      *field_device = allocate_zeros_on_device(node_count);
+    pml_memory_size_x = 2 * pml_layer_count * node_count_y * node_count_z;
+    pml_memory_size_y = 2 * node_count_x * pml_layer_count * node_count_z;
+    pml_memory_size_z = 2 * node_count_x * node_count_y * pml_layer_count;
+    for (real **memory_device : {&Ey_pml_memory_in_x_layers_device, &Ez_pml_memory_in_x_layers_device,
+                                 &Hy_pml_memory_in_x_layers_device, &Hz_pml_memory_in_x_layers_device})
+      *memory_device = allocate_zeros_on_device(pml_memory_size_x);
+    for (real **memory_device : {&Ex_pml_memory_in_y_layers_device, &Ez_pml_memory_in_y_layers_device,
+                                 &Hx_pml_memory_in_y_layers_device, &Hz_pml_memory_in_y_layers_device})
+      *memory_device = allocate_zeros_on_device(pml_memory_size_y);
+    for (real **memory_device : {&Ex_pml_memory_in_z_layers_device, &Ey_pml_memory_in_z_layers_device,
+                                 &Hx_pml_memory_in_z_layers_device, &Hy_pml_memory_in_z_layers_device})
+      *memory_device = allocate_zeros_on_device(pml_memory_size_z);
+    cudaMalloc((void **)&current_density_device, node_count * bytes_per_real);
+  }
 
-  real *psi_Eyz_GPU;
-  real *psi_Ezx_GPU;
-  real *psi_Ezy_GPU;
+  // CPML grading along the layers of every axis, at the E depths (integer, 0 on the outer face)
+  // and the H depths (half-integer). Index of the coefficients: the depth in the low layer,
+  // mirrored in the high layer.
+  void upload_pml_coefficients(std::vector<real> &kappa_at_E_depth)
+  {
+    const real grading_order = 3;
+    const real alpha_grading_order = 1.0;
+    const real kappa_max = 1.0;
+    const real sigma_max = 0.8 * (grading_order + 1.0) / (sqrt(vacuum_permeability / vacuum_permittivity) * cell_size);
+    std::vector<real> memory_decay_E(2 * pml_layer_count, 0.0);
+    std::vector<real> derivative_weight_E(2 * pml_layer_count, 0.0);
+    std::vector<real> memory_decay_H(2 * pml_layer_count, 0.0);
+    std::vector<real> derivative_weight_H(2 * pml_layer_count, 0.0);
 
-  real *psi_Hxy_GPU;
-  real *psi_Hxz_GPU;
-  real *psi_Hyx_GPU;
+    for (size_t depth = 0; depth < pml_layer_count; depth++)
+    {
+      const real sigma = sigma_max * pow(((pml_layer_count - depth - 1) / (pml_layer_count - 1.0)), grading_order);
+      const real alpha = pml_alpha_max * pow(((depth + 1 - 1.0) / (pml_layer_count - 1.0)), alpha_grading_order);
+      const real kappa = 1.0 + (kappa_max - 1.0) * pow(((pml_layer_count - depth - 1) / (pml_layer_count - 1.0)), grading_order);
+      const real memory_decay = exp(-(sigma / kappa + alpha) * time_step / vacuum_permittivity);
+      real derivative_weight;
+      if ((sigma == 0.0) && (alpha == 0.0) && ((depth + 1) == (pml_layer_count - 1)))
+        derivative_weight = 0.0;
+      else
+        derivative_weight = sigma / kappa / (sigma + kappa * alpha) * (memory_decay - 1.0);
+      memory_decay_E[depth] = memory_decay;
+      memory_decay_E[2 * pml_layer_count - 1 - depth] = memory_decay;
+      derivative_weight_E[depth] = derivative_weight;
+      derivative_weight_E[2 * pml_layer_count - 1 - depth] = derivative_weight;
+      kappa_at_E_depth[depth] = kappa;
+    }
 
-  real *psi_Hyz_GPU;
-  real *psi_Hzx_GPU;
-  real *psi_Hzy_GPU;
+    for (size_t depth = 0; depth + 1 < pml_layer_count; depth++)
+    {
+      const real sigma = sigma_max * pow(((pml_layer_count - depth - 1 - 0.5) / (pml_layer_count - 1.0)), grading_order);
+      const real alpha = pml_alpha_max * pow(((depth + 1 - 0.5) / (pml_layer_count - 1.0)), alpha_grading_order);
+      const real kappa = 1.0 + (kappa_max - 1.0) * pow(((pml_layer_count - depth - 1 - 0.5) / (pml_layer_count - 1.0)), grading_order);
+      const real memory_decay = exp(-(sigma / kappa + alpha) * time_step / vacuum_permittivity);
+      const real derivative_weight = sigma / kappa / (sigma + kappa * alpha) * (memory_decay - 1.0);
+      memory_decay_H[depth] = memory_decay;
+      memory_decay_H[2 * pml_layer_count - 2 - depth] = memory_decay;
+      derivative_weight_H[depth] = derivative_weight;
+      derivative_weight_H[2 * pml_layer_count - 2 - depth] = derivative_weight;
+    }
 
-  // Debye Parameters
-  real *eps_infx;
-  real *eps_infy;
-  real *eps_infz;
-  real *sigma_sx;
-  real *sigma_sy;
-  real *sigma_sz;
+    memory_decay_E_device = upload(memory_decay_E);
+    derivative_weight_E_device = upload(derivative_weight_E);
+    memory_decay_H_device = upload(memory_decay_H);
+    derivative_weight_H_device = upload(derivative_weight_H);
+  }
 
-  real *Cexe;
-  real *Ceye;
-  real *Ceze;
-  real *Cexh;
-  real *Ceyh;
-  real *Cezh;
+  // 1 / (kappa * cell_size), with kappa of the x layers, at every node; 0 on the face i = node_count_x - 1
+  std::vector<real> inverse_stretched_cell_sizes(const std::vector<real> &kappa_at_E_depth) const
+  {
+    std::vector<real> inverse_stretched_cell_size(node_count, 0.0);
+    size_t depth_from_high_face = pml_layer_count - 1;
+    for (size_t i = 0; i < node_count_x - 1; i++)
+    {
+      real value;
+      if (i < pml_layer_count)
+        value = 1.0 / (cell_size * kappa_at_E_depth[i]);
+      else if (i >= node_count_x - pml_layer_count)
+      {
+        value = 1.0 / (cell_size * kappa_at_E_depth[depth_from_high_face]);
+        depth_from_high_face = depth_from_high_face - 1;
+      }
+      else
+        value = 1.0 / cell_size;
+      for (size_t k = 0; k < node_count_z; k++)
+        for (size_t j = 0; j < node_count_y; j++)
+          inverse_stretched_cell_size[i + j * node_count_x + k * nodes_per_z_layer] = value;
+    }
+    return inverse_stretched_cell_size;
+  }
 
-  real *Cexe_GPU;
-  real *Ceye_GPU;
-  real *Ceze_GPU;
-  real *Cexh_GPU;
-  real *Ceyh_GPU;
-  real *Cezh_GPU;
+  void upload_E_coefficients(const std::vector<real> &kappa_at_E_depth)
+  {
+    const std::vector<real> inverse_stretched_cell_size = inverse_stretched_cell_sizes(kappa_at_E_depth);
+    std::vector<real> decay[3];
+    std::vector<real> curl_H_coefficient[3];
+    for (int axis = 0; axis < 3; axis++)
+    {
+      decay[axis].resize(node_count);
+      curl_H_coefficient[axis].resize(node_count);
+      for (size_t node = 0; node < node_count; node++)
+      {
+        const real relative_permittivity = relative_permittivity_at_E[axis][node];
+        const real conductivity = conductivity_at_E[axis][node];
+        decay[axis][node] = (2 * vacuum_permittivity * relative_permittivity - conductivity * time_step) /
+                            (2 * vacuum_permittivity * relative_permittivity + conductivity * time_step);
+        curl_H_coefficient[axis][node] =
+            2 * time_step / (2 * vacuum_permittivity * relative_permittivity + conductivity * time_step) *
+            inverse_stretched_cell_size[node];
+      }
+    }
+    zero_curl_coefficients_on_pec_faces(curl_H_coefficient);
 
-  real sigma_m;
-  real Chh;
-  real Chxh;
-  real Chyh;
-  real Chzh;
-  real Che;
-  real Chxe;
-  real Chye;
-  real Chze;
+    Ex_decay_device = upload(decay[0]);
+    Ey_decay_device = upload(decay[1]);
+    Ez_decay_device = upload(decay[2]);
+    Ex_curl_H_coefficient_device = upload(curl_H_coefficient[0]);
+    Ey_curl_H_coefficient_device = upload(curl_H_coefficient[1]);
+    Ez_curl_H_coefficient_device = upload(curl_H_coefficient[2]);
+  }
 
-  real *Chxe_GPU;
-  real *Chye_GPU;
-  real *Chze_GPU;
-
-  // Source: J of the last addCurrents call, room for a box as large as the grid
-  real *current_density_GPU;
-
-  // freqRes
-  real fctr;
-  real delX;
-  real delT;
-  // TimeDim
-  size_t numAnt;
-  size_t max_TimeSteps;
-  real poly_m; // polynomial order for pml grading
-  size_t IJK_Size;
-  // CPML_param
-  real alpha_m;
-  real sig_max;
-  real alpha_max;
-  real kappa_max;
-  size_t pml_size;
-  size_t first_x_index_of_Ex_pml_memory;
-
-  size_t Imax;
-  size_t Jmax;
-  size_t Kmax;
-  size_t IJ_Size;
-
-  // PML Coefficients
-  real *b_Ex_1;
-  real *b_Ex_2;
-  real *c_Ex_2;
-  real *c_Ex_1;
-
-  real *b_Ex_GPU;
-  real *c_Ex_GPU;
-
-  real *alpha_Ex_PML_1;
-  real *alpha_Ex_PML_2;
-  real *sig_Ex_PML_1;
-  real *sig_Ex_PML_2;
-  real *kappa_Ex_PML_1;
-  real *kappa_Ex_PML_2;
-
-  real *b_Hx_1;
-  real *b_Hx_2;
-  real *c_Hx_1;
-  real *c_Hx_2;
-
-  real *b_Hx_GPU;
-  real *c_Hx_GPU;
-
-  real *alpha_Hx_PML_1;
-  real *alpha_Hx_PML_2;
-  real *sig_Hx_PML_1;
-  real *sig_Hx_PML_2;
-  real *kappa_Hx_PML_1;
-  real *kappa_Hx_PML_2;
-
-  // Uniform Mesh
-  real *den_ex;
-  real *den_hx;
-
-  // Non-Uniform Mesh
-  real *den_ey;
-  real *den_ez;
-  real *den_hy;
-  real *den_hz;
-
-  real *PortSignal;
-  real *PortSignal_GPU;
-
-  real sigma_max;
-
-  // accelerate GPU
-
-  size_t NumBlocks;
-
-  int flag_Debye;
-
-  size_t size_x;
-  size_t size_y;
-  size_t size_z;
-
-  size_t gridsize_x;
-  size_t gridsize_y;
-  size_t gridsize_z;
+  // PEC on all six boundary faces: curl coefficient 0 on every tangential E edge of a face, so E stays 0
+  // there under the field updates and the sources. Also 0 on the unused entries behind the far faces.
+  void zero_curl_coefficients_on_pec_faces(std::vector<real> (&curl_H_coefficient)[3]) const
+  {
+    for (size_t k = 0; k < node_count_z; k++)
+      for (size_t j = 0; j < node_count_y; j++)
+        for (size_t i = 0; i < node_count_x; i++)
+        {
+          const size_t node = i + j * node_count_x + k * nodes_per_z_layer;
+          const bool on_x_face = i == 0 || i == node_count_x - 1;
+          const bool on_y_face = j == 0 || j == node_count_y - 1;
+          const bool on_z_face = k == 0 || k == node_count_z - 1;
+          if (on_y_face || on_z_face || i == node_count_x - 1)
+            curl_H_coefficient[0][node] = 0;
+          if (on_x_face || on_z_face || j == node_count_y - 1)
+            curl_H_coefficient[1][node] = 0;
+          if (on_x_face || on_y_face || k == node_count_z - 1)
+            curl_H_coefficient[2][node] = 0;
+        }
+  }
 
   cudaStream_t stream;
+  bool grid_is_set = false;
+  bool time_stepping_is_prepared = false;
+
+  size_t pml_layer_count = 10;
+  real pml_alpha_max = 1e-8;
+  size_t first_Ex_edge_with_pml_memory = 1;
+
+  real cell_size = 0;
+  real time_step = 0;
+  size_t node_count_x = 0;
+  size_t node_count_y = 0;
+  size_t node_count_z = 0;
+  size_t nodes_per_z_layer = 0;
+  size_t node_count = 0;
+  size_t pml_memory_size_x = 0;
+  size_t pml_memory_size_y = 0;
+  size_t pml_memory_size_z = 0;
+
+  std::vector<real> conductivity_at_E[3];
+  std::vector<real> relative_permittivity_at_E[3];
+  real H_decay = 0;
+  real H_curl_E_coefficient = 0;
+
+  real *Ex_device = nullptr;
+  real *Ey_device = nullptr;
+  real *Ez_device = nullptr;
+  real *Hx_device = nullptr;
+  real *Hy_device = nullptr;
+  real *Hz_device = nullptr;
+
+  real *Ex_decay_device = nullptr;
+  real *Ey_decay_device = nullptr;
+  real *Ez_decay_device = nullptr;
+  real *Ex_curl_H_coefficient_device = nullptr;
+  real *Ey_curl_H_coefficient_device = nullptr;
+  real *Ez_curl_H_coefficient_device = nullptr;
+
+  real *memory_decay_E_device = nullptr;
+  real *derivative_weight_E_device = nullptr;
+  real *memory_decay_H_device = nullptr;
+  real *derivative_weight_H_device = nullptr;
+
+  real *Ey_pml_memory_in_x_layers_device = nullptr;
+  real *Ez_pml_memory_in_x_layers_device = nullptr;
+  real *Hy_pml_memory_in_x_layers_device = nullptr;
+  real *Hz_pml_memory_in_x_layers_device = nullptr;
+  real *Ex_pml_memory_in_y_layers_device = nullptr;
+  real *Ez_pml_memory_in_y_layers_device = nullptr;
+  real *Hx_pml_memory_in_y_layers_device = nullptr;
+  real *Hz_pml_memory_in_y_layers_device = nullptr;
+  real *Ex_pml_memory_in_z_layers_device = nullptr;
+  real *Ey_pml_memory_in_z_layers_device = nullptr;
+  real *Hx_pml_memory_in_z_layers_device = nullptr;
+  real *Hy_pml_memory_in_z_layers_device = nullptr;
+
+  real *current_density_device = nullptr;
 };
-#endif // SIMULATION_H
+#endif // SIMULATION_CUH

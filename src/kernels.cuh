@@ -1,363 +1,278 @@
-#include "cuda_runtime.h"
-#include "device_launch_parameters.h"
-#include <math_constants.h>
+#ifndef KERNELS_CUH
+#define KERNELS_CUH
+#include <cuda_runtime.h>
+
+// Node (i, j, k) has the index i + j * node_count_x + k * nodes_per_z_layer in every field array.
+// *_pml_memory: the CPML memory variables psi, one value per node of the two layers of an axis
+// (low layer first); memory_decay and derivative_weight: the CPML coefficients b and c, one value
+// per node along the axis of the layers.
+
 template <typename T>
-__global__ void GPU_updateH_Full(T *__restrict__ Hx, T *__restrict__ Hy, T *__restrict__ Hz, const T *__restrict__ Ex, const T *__restrict__ Ey, const T *__restrict__ Ez,
-                                 const T *__restrict__ Chxe, const T *__restrict__ Chye, const T *__restrict__ Chze, const size_t Imax, const size_t Jmax, const size_t Kmax,
-                                 const size_t dim)
+__global__ void update_magnetic_field_kernel(
+    T *__restrict__ Hx, T *__restrict__ Hy, T *__restrict__ Hz,
+    const T *__restrict__ Ex, const T *__restrict__ Ey, const T *__restrict__ Ez,
+    const T H_decay, const T H_curl_E_coefficient,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer)
 {
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t idz = ti / dim;
-    size_t idy = (ti - idz * dim) / Imax;
-    size_t idx = ti - idz * dim - idy * Imax;
-    size_t idEz1 = ti + Imax;
-    size_t idEy1 = ti + dim;
-    size_t idEx2 = ti + dim;
-    size_t idEz2 = ti + 1;
-    size_t idEy3 = ti + 1;
-    size_t idEx3 = ti + Imax;
+    const size_t node = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t k = node / nodes_per_z_layer;
+    const size_t j = (node - k * nodes_per_z_layer) / node_count_x;
+    const size_t i = node - k * nodes_per_z_layer - j * node_count_x;
+    const size_t next_i = node + 1;
+    const size_t next_j = node + node_count_x;
+    const size_t next_k = node + nodes_per_z_layer;
 
-    if ((idz < Kmax - 1) && (idx < Imax - 1) && (idy < Jmax - 1))
+    if ((k < node_count_z - 1) && (i < node_count_x - 1) && (j < node_count_y - 1))
     {
-        T Ez_ti = Ez[ti];
-        T Ey_ti = Ey[ti];
-        T Ex_ti = Ex[ti];
+        T Ex_here = Ex[node];
+        T Ey_here = Ey[node];
+        T Ez_here = Ez[node];
 
-        Hx[ti] = Hx[ti] + Chxe[ti] * (-(Ez[idEz1] - Ez_ti) + (Ey[idEy1] - Ey_ti));
-        Hy[ti] = Hy[ti] + Chye[ti] * (-(Ex[idEx2] - Ex_ti) + (Ez[idEz2] - Ez_ti));
-        Hz[ti] = Hz[ti] + Chze[ti] * (-(Ey[idEy3] - Ey_ti) + (Ex[idEx3] - Ex_ti));
+        Hx[node] = H_decay * Hx[node] + H_curl_E_coefficient * (-(Ez[next_j] - Ez_here) + (Ey[next_k] - Ey_here));
+        Hy[node] = H_decay * Hy[node] + H_curl_E_coefficient * (-(Ex[next_k] - Ex_here) + (Ez[next_i] - Ez_here));
+        Hz[node] = H_decay * Hz[node] + H_curl_E_coefficient * (-(Ey[next_i] - Ey_here) + (Ex[next_j] - Ex_here));
     }
 }
 
-// E = E - Cexh * delX * J on the edges of one component in the box [i0,i1] x [j0,j1] x [k0,k1];
-// current_density_GPU: J (A/m^2) at n+1/2, one value per edge of the box, i fastest
 template <typename T>
-__global__ void AddSource_GPU_3D_1DThread(T *__restrict__ E_GPU, const T *__restrict__ Cexh_GPU, const T *__restrict__ current_density_GPU, const T delX, const size_t Imax, const size_t Jmax, const size_t Kmax,
-                                          const size_t i0, const size_t i1, const size_t j0, const size_t j1,
-                                          const size_t k0, const size_t k1)
+__global__ void update_electric_field_kernel(
+    T *__restrict__ Ex, T *__restrict__ Ey, T *__restrict__ Ez,
+    const T *__restrict__ Ex_decay, const T *__restrict__ Ex_curl_H_coefficient,
+    const T *__restrict__ Ey_decay, const T *__restrict__ Ey_curl_H_coefficient,
+    const T *__restrict__ Ez_decay, const T *__restrict__ Ez_curl_H_coefficient,
+    const T *__restrict__ Hx, const T *__restrict__ Hy, const T *__restrict__ Hz,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer)
 {
-    if ((i1 < i0) || (j1 < j0) || (k1 < k0))
-        return;
+    const size_t node = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t k = node / nodes_per_z_layer;
+    const size_t j = (node - k * nodes_per_z_layer) / node_count_x;
+    const size_t i = node - k * nodes_per_z_layer - j * node_count_x;
+    const size_t previous_i = node - 1;
+    const size_t previous_j = node - node_count_x;
+    const size_t previous_k = node - nodes_per_z_layer;
 
-    size_t tid = blockIdx.x * blockDim.x + threadIdx.x;
-    const size_t ni = i1 - i0 + 1;
-    const size_t nj = j1 - j0 + 1;
-    const size_t nk = k1 - k0 + 1;
-    const size_t total = ni * nj * nk;
-
-    if (tid < total)
+    if ((k < node_count_z) && (i < node_count_x) && (j < node_count_y))
     {
-        const size_t i = i0 + tid % ni;
-        const size_t j = j0 + (tid / ni) % nj;
-        const size_t k = k0 + tid / (ni * nj);
-
-        if ((i < Imax) && (j < Jmax) && (k < Kmax))
+        T Hx_here = Hx[node];
+        T Hy_here = Hy[node];
+        T Hz_here = Hz[node];
+        if (j != 0 && k != 0)
         {
-            const size_t index = i + j * Imax + k * Imax * Jmax;
-            E_GPU[index] = E_GPU[index] - Cexh_GPU[index] * delX * current_density_GPU[tid];
+            Ex[node] = Ex_decay[node] * Ex[node] + Ex_curl_H_coefficient[node] * (+(Hz_here - Hz[previous_j]) - (Hy_here - Hy[previous_k]));
+        }
+        if (i != 0 && k != 0)
+        {
+            Ey[node] = Ey_decay[node] * Ey[node] + Ey_curl_H_coefficient[node] * (+(Hx_here - Hx[previous_k]) - (Hz_here - Hz[previous_i]));
+        }
+        if (i != 0 && j != 0)
+        {
+            Ez[node] = Ez_decay[node] * Ez[node] + Ez_curl_H_coefficient[node] * (+(Hy_here - Hy[previous_i]) - (Hx_here - Hx[previous_j]));
+        }
+    }
+}
+
+// E -= curl_H_coefficient * cell_size * J on the edges of one component in a box of nodes;
+// current_density: J (A/m^2) at n+1/2, one value per node of the box, i fastest
+template <typename T>
+__global__ void add_current_density_kernel(
+    T *__restrict__ E_component, const T *__restrict__ curl_H_coefficient,
+    const T *__restrict__ current_density, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t first_i, const size_t first_j, const size_t first_k,
+    const size_t box_node_count_x, const size_t box_node_count_y, const size_t box_node_count_z)
+{
+    const size_t box_index = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (box_index < box_node_count_x * box_node_count_y * box_node_count_z)
+    {
+        const size_t i = first_i + box_index % box_node_count_x;
+        const size_t j = first_j + (box_index / box_node_count_x) % box_node_count_y;
+        const size_t k = first_k + box_index / (box_node_count_x * box_node_count_y);
+
+        if ((i < node_count_x) && (j < node_count_y) && (k < node_count_z))
+        {
+            const size_t node = i + j * node_count_x + k * node_count_x * node_count_y;
+            E_component[node] = E_component[node] - curl_H_coefficient[node] * cell_size * current_density[box_index];
         }
     }
 }
 
 template <typename T>
-__global__ void GPU_updateH(T *__restrict__ Hx, T *__restrict__ Hy, T *__restrict__ Hz, const T *__restrict__ Ex, const T *__restrict__ Ey, const T *__restrict__ Ez,
-                            const T Chxh, const T Chxe, const size_t Imax, const size_t Jmax, const size_t Kmax, const size_t dim)
+__global__ void add_pml_correction_to_H_in_x_layers(
+    T *__restrict__ Hy, T *__restrict__ Hz, const T *__restrict__ Ey, const T *__restrict__ Ez,
+    T *__restrict__ Hy_pml_memory, T *__restrict__ Hz_pml_memory,
+    const T *__restrict__ memory_decay, const T *__restrict__ derivative_weight,
+    const size_t pml_layer_count, const T H_curl_E_coefficient, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer)
 {
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-
-    size_t idz = ti / dim;
-    size_t rem = ti - idz * dim;
-    size_t idy = rem / Imax;
-    size_t idx = rem - idy * Imax;
-    size_t idEz1 = ti + Imax;
-    size_t idEy1 = ti + dim;
-    size_t idEx2 = ti + dim;
-    size_t idEz2 = ti + 1;
-    size_t idEy3 = ti + 1;
-    size_t idEx3 = ti + Imax;
-
-    if ((idz < Kmax - 1) && (idx < Imax - 1) && (idy < Jmax - 1))
+    const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t memory_per_z_layer = 2 * pml_layer_count * node_count_y;
+    const size_t k = memory_index / memory_per_z_layer;
+    const size_t j = (memory_index - k * memory_per_z_layer) / (2 * pml_layer_count);
+    const size_t index_in_layers = memory_index - k * memory_per_z_layer - j * 2 * pml_layer_count;
+    const bool in_low_layer = (k < node_count_z - 1) && (index_in_layers < pml_layer_count) && (j < node_count_y - 1);
+    const bool in_high_layer = (k < node_count_z - 1) && (j < node_count_y - 1) && (index_in_layers >= pml_layer_count) && (index_in_layers < 2 * pml_layer_count - 1);
+    const size_t node = in_low_layer    ? index_in_layers + j * node_count_x + k * nodes_per_z_layer
+                        : in_high_layer ? node_count_x - 2 * pml_layer_count + index_in_layers + j * node_count_x + k * nodes_per_z_layer
+                                        : 0;
+    if (in_low_layer || in_high_layer)
     {
-        T Ez_ti = Ez[ti];
-        T Ey_ti = Ey[ti];
-        T Ex_ti = Ex[ti];
-
-        Hx[ti] = Chxh * Hx[ti] + Chxe * (-(Ez[idEz1] - Ez_ti) + (Ey[idEy1] - Ey_ti));
-        Hy[ti] = Chxh * Hy[ti] + Chxe * (-(Ex[idEx2] - Ex_ti) + (Ez[idEz2] - Ez_ti));
-        Hz[ti] = Chxh * Hz[ti] + Chxe * (-(Ey[idEy3] - Ey_ti) + (Ex[idEx3] - Ex_ti));
+        Hy_pml_memory[memory_index] = memory_decay[index_in_layers] * Hy_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Ez[node + 1] - Ez[node]) / cell_size;
+        Hy[node] = Hy[node] + H_curl_E_coefficient * Hy_pml_memory[memory_index] * cell_size;
+        Hz_pml_memory[memory_index] = memory_decay[index_in_layers] * Hz_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Ey[node + 1] - Ey[node]) / cell_size;
+        Hz[node] = Hz[node] - H_curl_E_coefficient * Hz_pml_memory[memory_index] * cell_size;
     }
 }
 
 template <typename T>
-__global__ void GPU_updateHPmlX(T *__restrict__ Hy, T *__restrict__ Hz, const T *__restrict__ Ey, const T *__restrict__ Ez, T *__restrict__ psi_Hyx_GPU,
-                                T *__restrict__ psi_Hzx_GPU, const T *__restrict__ b_H_1,
-                                const T *__restrict__ c_H_1, const size_t nxPML, const T Che, const T dx, const size_t Imax,
-                                const size_t Jmax, const size_t Kmax, const size_t dim)
+__global__ void add_pml_correction_to_H_in_y_layers(
+    T *__restrict__ Hx, T *__restrict__ Hz, const T *__restrict__ Ex, const T *__restrict__ Ez,
+    T *__restrict__ Hx_pml_memory, T *__restrict__ Hz_pml_memory,
+    const T *__restrict__ memory_decay, const T *__restrict__ derivative_weight,
+    const size_t pml_layer_count, const T H_curl_E_coefficient, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer)
 {
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t dim_s = 2 * nxPML * Jmax;
-    size_t idz = ti / dim_s;
-    size_t idy = (ti - idz * dim_s) / (2 * nxPML);
-    size_t idx = ti - idz * dim_s - idy * 2 * nxPML;
-    bool cond1 = (idz < Kmax - 1) && (idx < nxPML) && (idy < Jmax - 1);
-    bool cond2 = (idz < Kmax - 1) && (idy < Jmax - 1) && (idx >= nxPML) && (idx < 2 * nxPML - 1);
-    size_t id = cond1 ? idx + idy * Imax + idz * dim : cond2 ? Imax - 2 * nxPML + idx + idy * Imax + idz * dim
-                                                             : 0;
-    if (cond1 || cond2)
+    const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t memory_per_z_layer = node_count_x * 2 * pml_layer_count;
+    const size_t k = memory_index / memory_per_z_layer;
+    const size_t index_in_layers = (memory_index - k * memory_per_z_layer) / node_count_x;
+    const size_t i = memory_index - k * memory_per_z_layer - index_in_layers * node_count_x;
+    const bool in_low_layer = (k < node_count_z - 1) && (i < node_count_x - 1) && (index_in_layers < pml_layer_count);
+    const bool in_high_layer = (k < node_count_z - 1) && (i < node_count_x - 1) && (index_in_layers >= pml_layer_count) && (index_in_layers < 2 * pml_layer_count - 1);
+    const size_t node = in_low_layer    ? i + index_in_layers * node_count_x + k * nodes_per_z_layer
+                        : in_high_layer ? i + (index_in_layers + node_count_y - 2 * pml_layer_count) * node_count_x + k * nodes_per_z_layer
+                                        : 0;
+    if (in_low_layer || in_high_layer)
     {
-        psi_Hyx_GPU[ti] = b_H_1[idx] * psi_Hyx_GPU[ti] + c_H_1[idx] * (Ez[id + 1] - Ez[id]) / dx;
-        Hy[id] = Hy[id] + Che * psi_Hyx_GPU[ti] * dx;
-        psi_Hzx_GPU[ti] = b_H_1[idx] * psi_Hzx_GPU[ti] + c_H_1[idx] * (Ey[id + 1] - Ey[id]) / dx;
-        Hz[id] = Hz[id] - Che * psi_Hzx_GPU[ti] * dx;
-    }
-    // if ((idz < Kmax - 1) && (idx < nxPML - 1) && (idy < Jmax - 1))
-    // {
-    //     int id = idx + idy * Imax + idz * dim;
-    //     psi_Hyx_GPU[ti] = b_H_1[idx] * psi_Hyx_GPU[ti] + c_H_1[idx] * (Ez[id + 1] - Ez[id]) / dx;
-    //     Hy[id] = Hy[id] + Che * psi_Hyx_GPU[ti] * dx;
-    //     psi_Hzx_GPU[ti] = b_H_1[idx] * psi_Hzx_GPU[ti] + c_H_1[idx] * (Ey[id + 1] - Ey[id]) / dx;
-    //     Hz[id] = Hz[id] - Che * psi_Hzx_GPU[ti] * dx;
-    // }
-    // else if ((idz < Kmax - 1) && (idy < Jmax - 1) && (idx >= nxPML) && (idx < 2 * nxPML - 1))
-    // {
-    //     int id1 = Imax - 2 * nxPML + idx + idy * Imax + idz * dim;
-    //     psi_Hyx_GPU[ti] = b_H_1[idx] * psi_Hyx_GPU[ti] + c_H_1[idx] * (Ez[id1 + 1] - Ez[id1]) / dx;
-    //     Hy[id1] = Hy[id1] + Che * psi_Hyx_GPU[ti] * dx;
-    //     psi_Hzx_GPU[ti] = b_H_1[idx] * psi_Hzx_GPU[ti] + c_H_1[idx] * (Ey[id1 + 1] - Ey[id1]) / dx;
-    //     Hz[id1] = Hz[id1] - Che * psi_Hzx_GPU[ti] * dx;
-    // }
-}
+        Hx_pml_memory[memory_index] = memory_decay[index_in_layers] * Hx_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Ez[node + node_count_x] - Ez[node]) / cell_size;
+        Hx[node] = Hx[node] - H_curl_E_coefficient * Hx_pml_memory[memory_index] * cell_size;
 
-template <typename T>
-__global__ void GPU_updateHPmlY(T *__restrict__ Hx, T *__restrict__ Hz, const T *__restrict__ Ex, const T *__restrict__ Ez, T *__restrict__ psi_Hxy_1,
-                                T *__restrict__ psi_Hzy_1, const T *__restrict__ b_H_1, const T *__restrict__ c_H_1, const size_t nyPML, const T Che, const T dy, const size_t Imax,
-                                const size_t Jmax, const size_t Kmax, const size_t dim)
-{
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t dim_s = Imax * 2 * nyPML;
-    size_t idz = ti / dim_s;
-    size_t idy = (ti - idz * dim_s) / Imax;
-    size_t idx = ti - idz * dim_s - idy * Imax;
-    bool cond1 = (idz < Kmax - 1) && (idx < Imax - 1) && (idy < nyPML);
-    bool cond2 = (idz < Kmax - 1) && (idx < Imax - 1) && (idy >= nyPML) && (idy < 2 * nyPML - 1);
-    size_t id = cond1 ? idx + idy * Imax + idz * dim : cond2 ? idx + (idy + Jmax - 2 * nyPML) * Imax + idz * dim
-                                                             : 0;
-    if (cond1 || cond2)
-    {
-        psi_Hxy_1[ti] = b_H_1[idy] * psi_Hxy_1[ti] + c_H_1[idy] * (Ez[id + Imax] - Ez[id]) / dy;
-        Hx[id] = Hx[id] - Che * psi_Hxy_1[ti] * dy;
-
-        psi_Hzy_1[ti] = b_H_1[idy] * psi_Hzy_1[ti] + c_H_1[idy] * (Ex[id + Imax] - Ex[id]) / dy;
-        Hz[id] = Hz[id] + Che * psi_Hzy_1[ti] * dy;
-    }
-    // if ((idz < Kmax - 1) && (idx < Imax - 1) && (idy < nyPML - 1))
-    // {
-    //     int id = idx + idy * Imax + idz * dim;
-    //     psi_Hxy_1[ti] = b_H_1[idy] * psi_Hxy_1[ti] + c_H_1[idy] * (Ez[id + Imax] - Ez[id]) / dy;
-    //     Hx[id] = Hx[id] - Che * psi_Hxy_1[ti] * dy;
-
-    //     psi_Hzy_1[ti] = b_H_1[idy] * psi_Hzy_1[ti] + c_H_1[idy] * (Ex[id + Imax] - Ex[id]) / dy;
-    //     Hz[id] = Hz[id] + Che * psi_Hzy_1[ti] * dy;
-    // }
-    // else if ((idz < Kmax - 1) && (idx < Imax - 1) && (idy >= nyPML) && (idy < 2 * nyPML - 1))
-    // {
-    //     int id1 = idx + (idy + Jmax - 2 * nyPML) * Imax + idz * dim;
-
-    //     psi_Hxy_1[ti] = b_H_1[idy] * psi_Hxy_1[ti] + c_H_1[idy] * (Ez[id1 + Imax] - Ez[id1]) / dy;
-    //     Hx[id1] = Hx[id1] - Che * psi_Hxy_1[ti] * dy;
-
-    //     psi_Hzy_1[ti] = b_H_1[idy] * psi_Hzy_1[ti] + c_H_1[idy] * (Ex[id1 + Imax] - Ex[id1]) / dy;
-    //     Hz[id1] = Hz[id1] + Che * psi_Hzy_1[ti] * dy;
-    // }
-}
-
-template <typename T>
-__global__ void GPU_updateHPmlZ(T *__restrict__ Hx, T *__restrict__ Hy, const T *__restrict__ Ex, const T *__restrict__ Ey, T *__restrict__ psi_Hxz_GPU, T *__restrict__ psi_Hyz_1_GPU,
-                                const T *__restrict__ b_H_1,
-                                const T *__restrict__ c_H_1, const size_t nzPML, const T Che, const T dz, const size_t Imax,
-                                const size_t Jmax, const size_t Kmax, const size_t dim)
-{
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t dim_s = Imax * Jmax;
-    size_t idz = ti / dim_s;
-    size_t idy = (ti - idz * dim_s) / Imax;
-    size_t idx = ti - idz * dim_s - idy * Imax;
-    bool cond1 = (idz < nzPML) && (idx < Imax - 1) && (idy < Jmax - 1);
-    bool cond2 = (idz < 2 * nzPML - 1) && (idz > nzPML - 1) && (idx < Imax - 1) && (idy < Jmax - 1);
-    size_t id = cond1 ? idx + idy * Imax + idz * dim : cond2 ? idx + idy * Imax + (idz + Kmax - 2 * nzPML) * dim
-                                                             : 0;
-    if (cond1 || cond2)
-    {
-        psi_Hxz_GPU[ti] = b_H_1[idz] * psi_Hxz_GPU[ti] + c_H_1[idz] * (Ey[id + dim] - Ey[id]) / dz;
-        Hx[id] = Hx[id] + Che * psi_Hxz_GPU[ti] * dz;
-        psi_Hyz_1_GPU[ti] = b_H_1[idz] * psi_Hyz_1_GPU[ti] + c_H_1[idz] * (Ex[id + dim] - Ex[id]) / dz;
-        Hy[id] = Hy[id] - Che * psi_Hyz_1_GPU[ti] * dz;
-    }
-    // if ((idz < nzPML - 1) && (idx < Imax - 1) && (idy < Jmax - 1))
-    // {
-    //     int id = idx + idy * Imax + idz * dim;
-    //     psi_Hxz_GPU[ti] = b_H_1[idz] * psi_Hxz_GPU[ti] + c_H_1[idz] * (Ey[id + dim] - Ey[id]) / dz;
-    //     Hx[id] = Hx[id] + Che * psi_Hxz_GPU[ti] * dz;
-    //     psi_Hyz_1_GPU[ti] = b_H_1[idz] * psi_Hyz_1_GPU[ti] + c_H_1[idz] * (Ex[id + dim] - Ex[id]) / dz;
-    //     Hy[id] = Hy[id] - Che * psi_Hyz_1_GPU[ti] * dz;
-    // }
-    // else if ((idz < 2 * nzPML - 1) && (idz > nzPML - 1) && (idx < Imax - 1) && (idy < Jmax - 1))
-    // {
-    //     int id1 = idx + idy * Imax + (idz + Kmax - 2 * nzPML) * dim;
-    //     psi_Hxz_GPU[ti] = b_H_1[idz] * psi_Hxz_GPU[ti] + c_H_1[idz] * (Ey[id1 + dim] - Ey[id1]) / dz;
-    //     Hx[id1] = Hx[id1] + Che * psi_Hxz_GPU[ti] * dz;
-    //     psi_Hyz_1_GPU[ti] = b_H_1[idz] * psi_Hyz_1_GPU[ti] + c_H_1[idz] * (Ex[id1 + dim] - Ex[id1]) / dz;
-    //     Hy[id1] = Hy[id1] - Che * psi_Hyz_1_GPU[ti] * dz;
-    // }
-}
-
-template <typename T>
-__global__ void GPU_updateE(T *__restrict__ Ex, T *__restrict__ Ey, T *__restrict__ Ez, const T *__restrict__ Cexe, const T *__restrict__ Cexh, const T *__restrict__ Ceye, const T *__restrict__ Ceyh,
-                            const T *__restrict__ Ceze, const T *__restrict__ Cezh, const T *__restrict__ Hx, const T *__restrict__ Hy,
-                            const T *__restrict__ Hz, const size_t Imax, const size_t Jmax, const size_t Kmax, const size_t dim)
-{
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t idz = ti / dim;
-
-    size_t rem = ti - idz * dim;
-    size_t idy = rem / Imax;
-    size_t idx = rem - idy * Imax;
-    size_t idHy1 = ti - dim;
-    size_t idHz1 = ti - Imax;
-    size_t idHx2 = ti - dim;
-    size_t idHz2 = ti - 1;
-    size_t idHx3 = ti - Imax;
-    size_t idHy3 = ti - 1;
-
-    if ((idz < Kmax) && (idx < Imax) && (idy < Jmax) && (idx >= 0) && (idy >= 0) && (idz >= 0))
-    {
-        T Hx_ti = Hx[ti];
-        T Hy_ti = Hy[ti];
-        T Hz_ti = Hz[ti];
-        if (idy != 0 && idz != 0)
-        {
-            Ex[ti] = Cexe[ti] * Ex[ti] + Cexh[ti] * (+(Hz_ti - Hz[idHz1]) - (Hy_ti - Hy[idHy1]));
-        }
-        if (idx != 0 && idz != 0)
-        {
-            Ey[ti] = Ceye[ti] * Ey[ti] + Ceyh[ti] * (+(Hx_ti - Hx[idHx2]) - (Hz_ti - Hz[idHz2]));
-        }
-        if (idx != 0 && idy != 0)
-        {
-            Ez[ti] = Ceze[ti] * Ez[ti] + Cezh[ti] * (+(Hy_ti - Hy[idHy3]) - (Hx_ti - Hx[idHx3]));
-        }
+        Hz_pml_memory[memory_index] = memory_decay[index_in_layers] * Hz_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Ex[node + node_count_x] - Ex[node]) / cell_size;
+        Hz[node] = Hz[node] + H_curl_E_coefficient * Hz_pml_memory[memory_index] * cell_size;
     }
 }
 
 template <typename T>
-__global__ void GPU_updateEPmlX(const T *__restrict__ Hy, const T *__restrict__ Hz, T *__restrict__ Ey, T *__restrict__ Ez, T *__restrict__ psi_Eyx_1, T *__restrict__ psi_Ezx_1,
-                                const T *__restrict__ b_Ex_1, const T *__restrict__ c_Ex_1, const T *__restrict__ Ceyh, const T *__restrict__ Cezh,
-                                const T dx, const size_t nxPML, const size_t Imax, const size_t Jmax, const size_t Kmax, const size_t dim)
+__global__ void add_pml_correction_to_H_in_z_layers(
+    T *__restrict__ Hx, T *__restrict__ Hy, const T *__restrict__ Ex, const T *__restrict__ Ey,
+    T *__restrict__ Hx_pml_memory, T *__restrict__ Hy_pml_memory,
+    const T *__restrict__ memory_decay, const T *__restrict__ derivative_weight,
+    const size_t pml_layer_count, const T H_curl_E_coefficient, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer)
 {
-
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t dim_s = 2 * nxPML * Jmax;
-    size_t idz = ti / dim_s;
-    size_t idy = (ti - idz * dim_s) / (2 * nxPML);
-    size_t idx = ti - idz * dim_s - idy * 2 * nxPML;
-    bool cond1 = (idz < Kmax - 1) && (idz >= 1) && (idx > 0) && (idx < nxPML) && (idy > 0) && (idy < Jmax - 1);
-    bool cond2 = (idz < Kmax - 1) && (idz >= 1) && (idx < 2 * nxPML) && (idx >= nxPML) && (idy < Jmax - 1) && (idy > 0);
-    size_t id = cond1 ? idx + idy * Imax + idz * dim : cond2 ? idx + Imax - 2 * nxPML + idy * Imax + idz * dim
-                                                             : 1;
-    if (cond1 || cond2)
+    const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t index_in_layers = memory_index / nodes_per_z_layer;
+    const size_t j = (memory_index - index_in_layers * nodes_per_z_layer) / node_count_x;
+    const size_t i = memory_index - index_in_layers * nodes_per_z_layer - j * node_count_x;
+    const bool in_low_layer = (index_in_layers < pml_layer_count) && (i < node_count_x - 1) && (j < node_count_y - 1);
+    const bool in_high_layer = (index_in_layers < 2 * pml_layer_count - 1) && (index_in_layers > pml_layer_count - 1) && (i < node_count_x - 1) && (j < node_count_y - 1);
+    const size_t node = in_low_layer    ? i + j * node_count_x + index_in_layers * nodes_per_z_layer
+                        : in_high_layer ? i + j * node_count_x + (index_in_layers + node_count_z - 2 * pml_layer_count) * nodes_per_z_layer
+                                        : 0;
+    if (in_low_layer || in_high_layer)
     {
-        psi_Eyx_1[ti] = b_Ex_1[idx] * psi_Eyx_1[ti] + c_Ex_1[idx] * (Hz[id] - Hz[id - 1]) / dx;
-        Ey[id] = Ey[id] - Ceyh[id] * psi_Eyx_1[ti] * dx;
-
-        psi_Ezx_1[ti] = b_Ex_1[idx] * psi_Ezx_1[ti] + c_Ex_1[idx] * (Hy[id] - Hy[id - 1]) / dx;
-        Ez[id] = Ez[id] + Cezh[id] * psi_Ezx_1[ti] * dx;
+        Hx_pml_memory[memory_index] = memory_decay[index_in_layers] * Hx_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Ey[node + nodes_per_z_layer] - Ey[node]) / cell_size;
+        Hx[node] = Hx[node] + H_curl_E_coefficient * Hx_pml_memory[memory_index] * cell_size;
+        Hy_pml_memory[memory_index] = memory_decay[index_in_layers] * Hy_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Ex[node + nodes_per_z_layer] - Ex[node]) / cell_size;
+        Hy[node] = Hy[node] - H_curl_E_coefficient * Hy_pml_memory[memory_index] * cell_size;
     }
 }
 
 template <typename T>
-__global__ void GPU_updateEPmlY(const T *__restrict__ Hx, const T *__restrict__ Hz, T *__restrict__ Ex, T *__restrict__ Ez, T *__restrict__ psi_Exy_1,
-                                T *__restrict__ psi_Ezy_1, const T *__restrict__ b_Ey_1, const T *__restrict__ c_Ey_1, const T *__restrict__ Cexh, const T *__restrict__ Cezh,
-                                const T dy, const size_t nyPML, const size_t Imax, const size_t Jmax, const size_t Kmax, const size_t dim,
-                                const size_t firstIdxEx)
+__global__ void add_pml_correction_to_E_in_x_layers(
+    const T *__restrict__ Hy, const T *__restrict__ Hz, T *__restrict__ Ey, T *__restrict__ Ez,
+    T *__restrict__ Ey_pml_memory, T *__restrict__ Ez_pml_memory,
+    const T *__restrict__ memory_decay, const T *__restrict__ derivative_weight,
+    const T *__restrict__ Ey_curl_H_coefficient, const T *__restrict__ Ez_curl_H_coefficient,
+    const size_t pml_layer_count, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer)
 {
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t dim_s = Imax * 2 * nyPML;
-    size_t idz = ti / dim_s;
-    size_t idy = (ti - idz * dim_s) / Imax;
-    size_t idx = ti - idz * dim_s - idy * Imax;
-    bool cond1 = (idz < Kmax - 1) && (idz >= 1) && (idx < Imax - 1) && (idy > 0) && (idy < nyPML);
-    bool cond2 = (idz < Kmax - 1) && (idz >= 1) && (idx < Imax - 1) && (idy >= nyPML) && (idy < 2 * nyPML);
-    size_t id = cond1 ? idx + idy * Imax + idz * dim : cond2 ? idx + (idy + Jmax - 2 * nyPML) * Imax + idz * dim
-                                                             : Imax;
-    if ((cond1 || cond2) && (idx >= firstIdxEx))
+    const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t memory_per_z_layer = 2 * pml_layer_count * node_count_y;
+    const size_t k = memory_index / memory_per_z_layer;
+    const size_t j = (memory_index - k * memory_per_z_layer) / (2 * pml_layer_count);
+    const size_t index_in_layers = memory_index - k * memory_per_z_layer - j * 2 * pml_layer_count;
+    const bool in_low_layer = (k < node_count_z - 1) && (k >= 1) && (index_in_layers > 0) && (index_in_layers < pml_layer_count) && (j > 0) && (j < node_count_y - 1);
+    const bool in_high_layer = (k < node_count_z - 1) && (k >= 1) && (index_in_layers < 2 * pml_layer_count) && (index_in_layers >= pml_layer_count) && (j < node_count_y - 1) && (j > 0);
+    const size_t node = in_low_layer    ? index_in_layers + j * node_count_x + k * nodes_per_z_layer
+                        : in_high_layer ? index_in_layers + node_count_x - 2 * pml_layer_count + j * node_count_x + k * nodes_per_z_layer
+                                        : 1;
+    if (in_low_layer || in_high_layer)
     {
-        psi_Exy_1[ti] = b_Ey_1[idy] * psi_Exy_1[ti] + c_Ey_1[idy] * (Hz[id] - Hz[id - Imax]) / dy;
-        Ex[id] = Ex[id] + Cexh[id] * psi_Exy_1[ti] * dy;
+        Ey_pml_memory[memory_index] = memory_decay[index_in_layers] * Ey_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hz[node] - Hz[node - 1]) / cell_size;
+        Ey[node] = Ey[node] - Ey_curl_H_coefficient[node] * Ey_pml_memory[memory_index] * cell_size;
+
+        Ez_pml_memory[memory_index] = memory_decay[index_in_layers] * Ez_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hy[node] - Hy[node - 1]) / cell_size;
+        Ez[node] = Ez[node] + Ez_curl_H_coefficient[node] * Ez_pml_memory[memory_index] * cell_size;
     }
-    if ((cond1 || cond2) && (idx > 0))
-    {
-        psi_Ezy_1[ti] = b_Ey_1[idy] * psi_Ezy_1[ti] + c_Ey_1[idy] * (Hx[id] - Hx[id - Imax]) / dy;
-        Ez[id] = Ez[id] - Cezh[id] * psi_Ezy_1[ti] * dy;
-    }
-    // if ((idz < Kmax - 1) && (idz >= 1) && (idx < Imax - 1) && (idx > 0) && (idy > 0) && (idy <= nyPML - 1))
-    // {
-    //     int id = idx + idy * Imax + idz * dim;
-    //     psi_Exy_1[ti] = b_Ey_1[idy] * psi_Exy_1[ti] + c_Ey_1[idy] * (Hz[id] - Hz[id - Imax]) / dy;
-    //     Ex[id] = Ex[id] + Cexh[id] * psi_Exy_1[ti] * dy;
-    //     psi_Ezy_1[ti] = b_Ey_1[idy] * psi_Ezy_1[ti] + c_Ey_1[idy] * (Hx[id] - Hx[id - Imax]) / dy;
-    //     Ez[id] = Ez[id] - Cezh[id] * psi_Ezy_1[ti] * dy;
-    // }
-    // else if ((idz < Kmax - 1) && (idz >= 1) && (idx < Imax - 1) && (idx > 0) && (idy > nyPML - 1) && (idy < 2 * nyPML - 1))
-    // {
-    //     int id = idx + (idy + Jmax - 2 * nyPML) * Imax + idz * dim;
-    //     psi_Exy_1[ti] = b_Ey_1[idy] * psi_Exy_1[ti] + c_Ey_1[idy] * (Hz[id] - Hz[id - Imax]) / dy;
-    //     Ex[id] = Ex[id] + Cexh[id] * psi_Exy_1[ti] * dy;
-    //     psi_Ezy_1[ti] = b_Ey_1[idy] * psi_Ezy_1[ti] + c_Ey_1[idy] * (Hx[id] - Hx[id - Imax]) / dy;
-    //     Ez[id] = Ez[id] - Cezh[id] * psi_Ezy_1[ti] * dy;
-    // }
 }
 
 template <typename T>
-__global__ void GPU_updateEPmlZ(const T *__restrict__ Hx, const T *__restrict__ Hy, T *__restrict__ Ex, T *__restrict__ Ey, T *__restrict__ psi_Exz_1,
-                                T *__restrict__ psi_Eyz_1, const T *__restrict__ b_Ez_1, const T *__restrict__ c_Ez_1, const T *__restrict__ Cexh, const T *__restrict__ Ceyh,
-                                const T dz, const size_t nzPML, const size_t Imax, const size_t Jmax, const size_t Kmax, const size_t dim,
-                                const size_t firstIdxEx)
+__global__ void add_pml_correction_to_E_in_y_layers(
+    const T *__restrict__ Hx, const T *__restrict__ Hz, T *__restrict__ Ex, T *__restrict__ Ez,
+    T *__restrict__ Ex_pml_memory, T *__restrict__ Ez_pml_memory,
+    const T *__restrict__ memory_decay, const T *__restrict__ derivative_weight,
+    const T *__restrict__ Ex_curl_H_coefficient, const T *__restrict__ Ez_curl_H_coefficient,
+    const size_t pml_layer_count, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer, const size_t first_Ex_edge_with_pml_memory)
 {
-    size_t ti = blockIdx.x * blockDim.x + threadIdx.x;
-    size_t dim_s = dim;
-    size_t idz = ti / dim_s;
-    size_t idy = (ti - idz * dim_s) / Imax;
-    size_t idx = ti - idz * dim_s - idy * Imax;
-    bool cond1 = (idz < nzPML) && (idz >= 1) && (idx < Imax - 1) && (idy < Jmax - 1) && (idy > 0);
-    bool cond2 = (idz < 2 * nzPML) && (idz >= nzPML) && (idx < Imax - 1) && (idy < Jmax - 1) && (idy > 0);
-    size_t id = cond1 ? idx + idy * Imax + idz * dim : cond2 ? idx + idy * Imax + (idz + Kmax - 2 * nzPML) * dim
-                                                             : dim;
-    if ((cond1 || cond2) && (idx >= firstIdxEx))
+    const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t memory_per_z_layer = node_count_x * 2 * pml_layer_count;
+    const size_t k = memory_index / memory_per_z_layer;
+    const size_t index_in_layers = (memory_index - k * memory_per_z_layer) / node_count_x;
+    const size_t i = memory_index - k * memory_per_z_layer - index_in_layers * node_count_x;
+    const bool in_low_layer = (k < node_count_z - 1) && (k >= 1) && (i < node_count_x - 1) && (index_in_layers > 0) && (index_in_layers < pml_layer_count);
+    const bool in_high_layer = (k < node_count_z - 1) && (k >= 1) && (i < node_count_x - 1) && (index_in_layers >= pml_layer_count) && (index_in_layers < 2 * pml_layer_count);
+    const size_t node = in_low_layer    ? i + index_in_layers * node_count_x + k * nodes_per_z_layer
+                        : in_high_layer ? i + (index_in_layers + node_count_y - 2 * pml_layer_count) * node_count_x + k * nodes_per_z_layer
+                                        : node_count_x;
+    if ((in_low_layer || in_high_layer) && (i >= first_Ex_edge_with_pml_memory))
     {
-        psi_Exz_1[ti] = b_Ez_1[idz] * psi_Exz_1[ti] + c_Ez_1[idz] * (Hy[id] - Hy[id - dim]) / dz;
-        Ex[id] = Ex[id] - Cexh[id] * psi_Exz_1[ti] * dz;
+        Ex_pml_memory[memory_index] = memory_decay[index_in_layers] * Ex_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hz[node] - Hz[node - node_count_x]) / cell_size;
+        Ex[node] = Ex[node] + Ex_curl_H_coefficient[node] * Ex_pml_memory[memory_index] * cell_size;
     }
-    if ((cond1 || cond2) && (idx > 0))
+    if ((in_low_layer || in_high_layer) && (i > 0))
     {
-
-        psi_Eyz_1[ti] = b_Ez_1[idz] * psi_Eyz_1[ti] + c_Ez_1[idz] * (Hx[id] - Hx[id - dim]) / dz;
-        Ey[id] = Ey[id] + Ceyh[id] * psi_Eyz_1[ti] * dz;
+        Ez_pml_memory[memory_index] = memory_decay[index_in_layers] * Ez_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hx[node] - Hx[node - node_count_x]) / cell_size;
+        Ez[node] = Ez[node] - Ez_curl_H_coefficient[node] * Ez_pml_memory[memory_index] * cell_size;
     }
-    // if ((idz <= nzPML - 1) && (idz >= 1) && (idx < Imax - 1) && (idx > 0) && (idy < Jmax - 1) && (idy > 0))
-    // {
-    //     int id = idx + idy * Imax + idz * dim;
-    //     psi_Exz_1[ti] = b_Ez_1[idz] * psi_Exz_1[ti] + c_Ez_1[idz] * (Hy[id] - Hy[id - dim]) / dz;
-    //     Ex[id] = Ex[id] - Cexh[id] * psi_Exz_1[ti] * dz;
-
-    //     psi_Eyz_1[ti] = b_Ez_1[idz] * psi_Eyz_1[ti] + c_Ez_1[idz] * (Hx[id] - Hx[id - dim]) / dz;
-    //     Ey[id] = Ey[id] + Ceyh[id] * psi_Eyz_1[ti] * dz;
-    // }
-    // else if ((idz < 2 * nzPML - 1) && (idz > nzPML - 1) && (idx < Imax - 1) && (idx > 0) && (idy < Jmax - 1) && (idy > 0))
-    // {
-    //     int id = idx + idy * Imax + (idz + Kmax - 2 * nzPML) * dim;
-    //     psi_Exz_1[ti] = b_Ez_1[idz] * psi_Exz_1[ti] + c_Ez_1[idz] * (Hy[id] - Hy[id - dim]) / dz;
-    //     Ex[id] = Ex[id] - Cexh[id] * psi_Exz_1[ti] * dz;
-    //     psi_Eyz_1[ti] = b_Ez_1[idz] * psi_Eyz_1[ti] + c_Ez_1[idz] * (Hx[id] - Hx[id - dim]) / dz;
-    //     Ey[id] = Ey[id] + Ceyh[id] * psi_Eyz_1[ti] * dz;
-    // }
 }
+
+template <typename T>
+__global__ void add_pml_correction_to_E_in_z_layers(
+    const T *__restrict__ Hx, const T *__restrict__ Hy, T *__restrict__ Ex, T *__restrict__ Ey,
+    T *__restrict__ Ex_pml_memory, T *__restrict__ Ey_pml_memory,
+    const T *__restrict__ memory_decay, const T *__restrict__ derivative_weight,
+    const T *__restrict__ Ex_curl_H_coefficient, const T *__restrict__ Ey_curl_H_coefficient,
+    const size_t pml_layer_count, const T cell_size,
+    const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
+    const size_t nodes_per_z_layer, const size_t first_Ex_edge_with_pml_memory)
+{
+    const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t index_in_layers = memory_index / nodes_per_z_layer;
+    const size_t j = (memory_index - index_in_layers * nodes_per_z_layer) / node_count_x;
+    const size_t i = memory_index - index_in_layers * nodes_per_z_layer - j * node_count_x;
+    const bool in_low_layer = (index_in_layers < pml_layer_count) && (index_in_layers >= 1) && (i < node_count_x - 1) && (j < node_count_y - 1) && (j > 0);
+    const bool in_high_layer = (index_in_layers < 2 * pml_layer_count) && (index_in_layers >= pml_layer_count) && (i < node_count_x - 1) && (j < node_count_y - 1) && (j > 0);
+    const size_t node = in_low_layer    ? i + j * node_count_x + index_in_layers * nodes_per_z_layer
+                        : in_high_layer ? i + j * node_count_x + (index_in_layers + node_count_z - 2 * pml_layer_count) * nodes_per_z_layer
+                                        : nodes_per_z_layer;
+    if ((in_low_layer || in_high_layer) && (i >= first_Ex_edge_with_pml_memory))
+    {
+        Ex_pml_memory[memory_index] = memory_decay[index_in_layers] * Ex_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hy[node] - Hy[node - nodes_per_z_layer]) / cell_size;
+        Ex[node] = Ex[node] - Ex_curl_H_coefficient[node] * Ex_pml_memory[memory_index] * cell_size;
+    }
+    if ((in_low_layer || in_high_layer) && (i > 0))
+    {
+        Ey_pml_memory[memory_index] = memory_decay[index_in_layers] * Ey_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hx[node] - Hx[node - nodes_per_z_layer]) / cell_size;
+        Ey[node] = Ey[node] + Ey_curl_H_coefficient[node] * Ey_pml_memory[memory_index] * cell_size;
+    }
+}
+#endif // KERNELS_CUH

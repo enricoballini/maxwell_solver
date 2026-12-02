@@ -17,15 +17,11 @@ grid_shape = tuple(cells + 2 * pml_size for cells in domain_shape)
 current_peak = 100e3  # A
 current_peak_time = 5  # s
 current_fwhm = 10  # s
-current_polarization = 1  # 1: x, 2: y, 3: z
+current_axis = "x"
 current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1
 
 # ground
 conductivity_file = "data/conduct.json"
-
-# solver
-center_frequency = 5.5e9  # Hz, stored by the solver but unused
-antenna_count = 0
 
 # output
 progress_interval = 1000  # steps

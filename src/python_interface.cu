@@ -1,30 +1,54 @@
-// C entry points for Python (ctypes): one function per operation of the MEX gateway
-// simFDTD.cu, calling the same simulation methods. The op-string dispatch and the
-// argument checks are in simFDTD.py. Built into libsimFDTD.so by Compile.py.
-#include "simulation.h"
+// The C functions that fdtd.py calls through ctypes; build_library.py compiles this file into libfdtd.so.
+#include "simulation.cuh"
+
+static simulation &simulation_at(void *handle) { return *static_cast<simulation *>(handle); }
 
 extern "C"
 {
-    void *simFDTD_createsimulation() { return new simulation; }
-    void simFDTD_deletesimulation(void *sim) { delete (simulation *)sim; }
-    void simFDTD_updatee_all(void *sim) { ((simulation *)sim)->updateE_All(); }
-    void simFDTD_updateh_all(void *sim) { ((simulation *)sim)->updateH_All(); }
-    void simFDTD_updatee_pml(void *sim) { ((simulation *)sim)->updateE_PML(); }
-    void simFDTD_updateh_pml(void *sim) { ((simulation *)sim)->updateH_PML(); }
-    void simFDTD_updatecuda(void *sim) { ((simulation *)sim)->updateCuda(); }
-    // InitField: removed from simFDTD.cu in commit 48b7151; no script calls it
-    void simFDTD_initfield(void *sim) { ((simulation *)sim)->initField(); }
-    void simFDTD_addcurrents(void *sim, int *component, int *ind, float *current_density) { ((simulation *)sim)->addCurrents(component, ind, current_density); }
-    void simFDTD_readysimulation(void *sim) { ((simulation *)sim)->readySimulation(); }
-    void simFDTD_resetfieldall(void *sim) { ((simulation *)sim)->ResetFieldAll(); }
-    void simFDTD_setpml(void *sim, int *cellsAndFirstXIndex, float *alphaMax) { ((simulation *)sim)->setPML(cellsAndFirstXIndex, alphaMax); }
-    void simFDTD_setconst(void *sim, float *TopfreqRes, int *TopTimeDim) { ((simulation *)sim)->setConst(TopfreqRes, TopTimeDim); }
-    void simFDTD_setantennalocations(void *sim, int *Locations) { ((simulation *)sim)->setAntennaLocations(Locations); }
-    void simFDTD_createmu(void *sim, float *mu_x, float *mu_y, float *mu_z) { ((simulation *)sim)->createMu(mu_x, mu_y, mu_z); }
-    void simFDTD_updatematerial(void *sim, int *flag, float *values) { ((simulation *)sim)->updateMaterial(flag, values); }
-    void simFDTD_outputant(void *sim, float *antData) { ((simulation *)sim)->outputAnt(antData); }
-    void simFDTD_outputvis(void *sim, float *Data, int *flag) { ((simulation *)sim)->outputVis(Data, flag); }
+    void *create_simulation() { return new simulation; }
+    void delete_simulation(void *handle) { delete static_cast<simulation *>(handle); }
 
-    // for reset(gpuDevice) in the scripts
-    void simFDTD_devicereset() { cudaDeviceReset(); }
+    void set_pml(void *handle, size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory)
+    {
+        simulation_at(handle).set_pml(pml_layer_count, pml_alpha_max, first_Ex_edge_with_pml_memory);
+    }
+
+    void set_grid(void *handle, real cell_size, real time_step, size_t node_count_x, size_t node_count_y,
+                  size_t node_count_z)
+    {
+        simulation_at(handle).set_grid(cell_size, time_step, node_count_x, node_count_y, node_count_z);
+    }
+
+    size_t node_count_along(void *handle, int axis) { return simulation_at(handle).node_count_along(axis); }
+
+    void set_conductivity(void *handle, int axis, const real *values)
+    {
+        simulation_at(handle).set_conductivity(axis, values);
+    }
+
+    void set_relative_permittivity(void *handle, int axis, const real *values)
+    {
+        simulation_at(handle).set_relative_permittivity(axis, values);
+    }
+
+    void prepare_time_stepping(void *handle) { simulation_at(handle).prepare_time_stepping(); }
+    void update_magnetic_field(void *handle) { simulation_at(handle).update_magnetic_field(); }
+    void add_pml_correction_to_magnetic_field(void *handle) { simulation_at(handle).add_pml_correction_to_magnetic_field(); }
+    void update_electric_field(void *handle) { simulation_at(handle).update_electric_field(); }
+    void add_pml_correction_to_electric_field(void *handle) { simulation_at(handle).add_pml_correction_to_electric_field(); }
+
+    void add_current_density(void *handle, int axis, size_t first_i, size_t first_j, size_t first_k,
+                             size_t box_node_count_x, size_t box_node_count_y, size_t box_node_count_z,
+                             const real *current_density)
+    {
+        simulation_at(handle).add_current_density(axis, first_i, first_j, first_k, box_node_count_x, box_node_count_y,
+                                                  box_node_count_z, current_density);
+    }
+
+    void copy_field_to_host(void *handle, int field, real *destination)
+    {
+        simulation_at(handle).copy_field_to_host(field, destination);
+    }
+
+    void reset_gpu() { cudaDeviceReset(); }
 }

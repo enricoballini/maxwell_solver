@@ -1,168 +1,151 @@
-# Python counterpart of the MEX gateway simFDTD.cu: same operation strings (plus InitField,
-# see below), same argument checks, same outputs. It calls the functions in libsimFDTD.so
-# (built by Compile.py from simFDTD_py.cu) through ctypes.
-#
-# Like the MEX gateway, the arrays are passed to C as raw pointers without type conversion,
-# so the caller must pass int32/single arrays where the gateway expects int/float
-# (the scripts do this with TypeInt/TypeReal).
+"""Python interface to the CUDA solver: each function calls the C function of the
+same name in libfdtd.so (built by build_library.py from python_interface.cu)."""
+
 import ctypes
 import os
 
 import numpy as np
 
-_lib = ctypes.CDLL(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "libsimFDTD.so")
+_library = ctypes.CDLL(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "libfdtd.so")
 )
-_lib.simFDTD_createsimulation.restype = ctypes.c_void_p
-for _name, _nptr in [
-    ("deletesimulation", 1),
-    ("updatee_all", 1),
-    ("updateh_all", 1),
-    ("updatee_pml", 1),
-    ("updateh_pml", 1),
-    ("updatecuda", 1),
-    ("initfield", 1),
-    ("addcurrents", 4),
-    ("readysimulation", 1),
-    ("resetfieldall", 1),
-    ("setpml", 3),
-    ("setconst", 3),
-    ("setantennalocations", 2),
-    ("createmu", 4),
-    ("updatematerial", 3),
-    ("outputant", 2),
-    ("outputvis", 3),
-]:
-    getattr(_lib, "simFDTD_" + _name).argtypes = [ctypes.c_void_p] * _nptr
-    getattr(_lib, "simFDTD_" + _name).restype = None
-_lib.simFDTD_devicereset.argtypes = []
-_lib.simFDTD_devicereset.restype = None
+_fortran_ordered_float32_array = np.ctypeslib.ndpointer(
+    dtype=np.float32, flags="F_CONTIGUOUS"
+)
+_axis_indices = {"x": 0, "y": 1, "z": 2}
+_field_indices = {"Ex": 0, "Ey": 1, "Ez": 2, "Hx": 3, "Hy": 4, "Hz": 5}
+for _function_name, _argument_types in {
+    "create_simulation": [],
+    "delete_simulation": [ctypes.c_void_p],
+    "set_pml": [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_float, ctypes.c_size_t],
+    "set_grid": [
+        ctypes.c_void_p,
+        ctypes.c_float,
+        ctypes.c_float,
+        *[ctypes.c_size_t] * 3,
+    ],
+    "node_count_along": [ctypes.c_void_p, ctypes.c_int],
+    "set_conductivity": [ctypes.c_void_p, ctypes.c_int, _fortran_ordered_float32_array],
+    "set_relative_permittivity": [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        _fortran_ordered_float32_array,
+    ],
+    "prepare_time_stepping": [ctypes.c_void_p],
+    "update_magnetic_field": [ctypes.c_void_p],
+    "add_pml_correction_to_magnetic_field": [ctypes.c_void_p],
+    "update_electric_field": [ctypes.c_void_p],
+    "add_pml_correction_to_electric_field": [ctypes.c_void_p],
+    "add_current_density": [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        *[ctypes.c_size_t] * 6,
+        _fortran_ordered_float32_array,
+    ],
+    "copy_field_to_host": [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        _fortran_ordered_float32_array,
+    ],
+    "reset_gpu": [],
+}.items():
+    getattr(_library, _function_name).argtypes = _argument_types
+    getattr(_library, _function_name).restype = None
+_library.create_simulation.restype = ctypes.c_void_p
+_library.node_count_along.restype = ctypes.c_size_t
 
 
-def reset_gpuDevice():
-    # reset(gpuDevice)
-    _lib.simFDTD_devicereset()
+def create_simulation():
+    return _library.create_simulation()
 
 
-def _mexErrMsgIdAndTxt(errorid, errormsg):
-    raise RuntimeError(errorid + ": " + errormsg)
+def delete_simulation(simulation):
+    _library.delete_simulation(simulation)
 
 
-def _data(x):
-    # like mxGetData/mxGetPr: the array's data in MATLAB (column-major) memory order
-    return np.asfortranarray(x)
+def set_pml(simulation, layer_count, alpha_max, first_ex_edge_with_pml_memory):
+    _library.set_pml(
+        simulation,
+        int(layer_count),
+        float(alpha_max),
+        int(first_ex_edge_with_pml_memory),
+    )
 
 
-def simFDTD(*prhs):
-    nrhs = len(prhs)
-    if nrhs < 1:
-        _mexErrMsgIdAndTxt(
-            "simFDTD:InvalidInput", "At least one input required: operation string."
+def set_grid(simulation, cell_size, time_step, node_counts):
+    _library.set_grid(
+        simulation,
+        float(cell_size),
+        float(time_step),
+        *(int(count) for count in node_counts),
+    )
+
+
+def set_conductivity(simulation, axis, conductivity):
+    _library.set_conductivity(
+        simulation, _axis_indices[axis], _on_grid(simulation, conductivity)
+    )
+
+
+def set_relative_permittivity(simulation, axis, relative_permittivity):
+    _library.set_relative_permittivity(
+        simulation, _axis_indices[axis], _on_grid(simulation, relative_permittivity)
+    )
+
+
+def prepare_time_stepping(simulation):
+    _library.prepare_time_stepping(simulation)
+
+
+def update_magnetic_field(simulation):
+    _library.update_magnetic_field(simulation)
+
+
+def add_pml_correction_to_magnetic_field(simulation):
+    _library.add_pml_correction_to_magnetic_field(simulation)
+
+
+def update_electric_field(simulation):
+    _library.update_electric_field(simulation)
+
+
+def add_pml_correction_to_electric_field(simulation):
+    _library.add_pml_correction_to_electric_field(simulation)
+
+
+def add_current_density(simulation, axis, first_node, current_density):
+    current_density = np.asfortranarray(current_density, dtype=np.float32)
+    if current_density.ndim != 3 or any(
+        first < 0 or first + count > node_count
+        for first, count, node_count in zip(
+            first_node, current_density.shape, _node_counts(simulation)
         )
+    ):
+        raise ValueError("current_density: a 3D box of nodes inside the grid")
+    _library.add_current_density(
+        simulation,
+        _axis_indices[axis],
+        *(int(index) for index in first_node),
+        *current_density.shape,
+        current_density,
+    )
 
-    op = prhs[0].lower()
 
-    if op == "createsimulation":
-        return np.uint64(_lib.simFDTD_createsimulation())
+def read_field(simulation, field_name):
+    field = np.empty(_node_counts(simulation), dtype=np.float32, order="F")
+    _library.copy_field_to_host(simulation, _field_indices[field_name], field)
+    return field
 
-    if nrhs < 2:
-        _mexErrMsgIdAndTxt(
-            "simFDTD:InvalidInput", "Simulation pointer required for this operation."
-        )
-    sim = int(
-        _data(prhs[1]).view(np.uint64)[0]
-    )  # (simulation *)(*(uint64_T *)mxGetData(prhs[1]))
 
-    if op == "deletesimulation":
-        _lib.simFDTD_deletesimulation(sim)
-    elif op == "updatee_all":
-        _lib.simFDTD_updatee_all(sim)
-    elif op == "updateh_all":
-        _lib.simFDTD_updateh_all(sim)
-    elif op == "updatee_pml":
-        _lib.simFDTD_updatee_pml(sim)
-    elif op == "updateh_pml":
-        _lib.simFDTD_updateh_pml(sim)
-    elif op == "updatecuda":
-        _lib.simFDTD_updatecuda(sim)
-    elif op == "initfield":
-        # Removed from the MEX gateway in commit 48b7151, when ReadySimulation started to call
-        # initField() itself. No script calls it; after ReadySimulation it only prints that the
-        # field arrays are already initialized.
-        _lib.simFDTD_initfield(sim)
-    elif op == "addcurrents":
-        if nrhs < 5:
-            _mexErrMsgIdAndTxt(
-                "simFDTD:InvalidInput",
-                "component, indices and current density required.",
-            )
-        component = _data(prhs[2])
-        ind = _data(prhs[3])
-        current_density = _data(prhs[4])
-        if current_density.dtype != np.single or current_density.size != np.prod(
-            ind[1::2] - ind[::2] + 1
-        ):
-            _mexErrMsgIdAndTxt(
-                "simFDTD:InvalidInput",
-                "current density: one single value per edge of the box.",
-            )
-        _lib.simFDTD_addcurrents(
-            sim, component.ctypes.data, ind.ctypes.data, current_density.ctypes.data
-        )
-    elif op == "readysimulation":
-        _lib.simFDTD_readysimulation(sim)
-    elif op == "resetfieldall":
-        _lib.simFDTD_resetfieldall(sim)
-    elif op == "setpml":
-        if nrhs < 4:
-            _mexErrMsgIdAndTxt(
-                "simFDTD:InvalidInput", "cellsAndFirstXIndex and alphaMax required."
-            )
-        cellsAndFirstXIndex = _data(prhs[2])
-        alphaMax = _data(prhs[3])
-        _lib.simFDTD_setpml(sim, cellsAndFirstXIndex.ctypes.data, alphaMax.ctypes.data)
-    elif op == "setconst":
-        if nrhs < 4:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "freqRes and TimeDim required.")
-        TopfreqRes = _data(prhs[2])
-        TopTimeDim = _data(prhs[3])
-        _lib.simFDTD_setconst(sim, TopfreqRes.ctypes.data, TopTimeDim.ctypes.data)
-    elif op == "setantennalocations":
-        if nrhs < 3:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "Locations required.")
-        Locations = _data(prhs[2])
-        _lib.simFDTD_setantennalocations(sim, Locations.ctypes.data)
-    elif op == "createmu":
-        if nrhs < 5:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "mu_x, mu_y, mu_z required.")
-        mu_x = _data(prhs[2])
-        mu_y = _data(prhs[3])
-        mu_z = _data(prhs[4])
-        _lib.simFDTD_createmu(sim, mu_x.ctypes.data, mu_y.ctypes.data, mu_z.ctypes.data)
-    elif op == "updatematerial":
-        if nrhs < 4:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "flag, values required.")
-        flag = _data(prhs[2])
-        values = _data(prhs[3])
-        _lib.simFDTD_updatematerial(sim, flag.ctypes.data, values.ctypes.data)
-    elif op == "outputant":
-        if nrhs < 3:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "OutAntSize required.")
-        OutAntSize = int(
-            _data(prhs[2]).view(np.uint32)[0]
-        )  # *((unsigned int *)mxGetData(prhs[2]))
-        antData = np.zeros((1, OutAntSize), dtype=np.single, order="F")
-        _lib.simFDTD_outputant(sim, antData.ctypes.data)
-        return antData
-    elif op == "outputvis":
-        if nrhs < 4:
-            _mexErrMsgIdAndTxt("simFDTD:InvalidInput", "OutAntSize and flag required.")
-        OutAntSize = int(
-            _data(prhs[2]).view(np.uint32)[0]
-        )  # *((unsigned int *)mxGetData(prhs[2]))
-        flag = _data(prhs[3])
-        Data = np.zeros((1, OutAntSize), dtype=np.single, order="F")
-        _lib.simFDTD_outputvis(sim, Data.ctypes.data, flag.ctypes.data)
-        return Data
-    else:
-        _mexErrMsgIdAndTxt("simFDTD:UnknownOperation", "Unknown operation: " + op)
+def reset_gpu():
+    _library.reset_gpu()
+
+
+def _node_counts(simulation):
+    return tuple(_library.node_count_along(simulation, axis) for axis in range(3))
+
+
+def _on_grid(simulation, values):
+    return np.asfortranarray(
+        np.broadcast_to(values, _node_counts(simulation)), dtype=np.float32
+    )
