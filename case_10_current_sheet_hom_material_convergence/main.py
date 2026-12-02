@@ -126,7 +126,7 @@ electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
 magnetic_offsets = 0.5 - electric_offsets
 
 # grid of refinement 1; refinement m divides cell_size by m and keeps the faces in place
-cell_size = 2_500  # m # same cell size in each direction x,y,z
+cell_size = 2_000  # m # same cell size in each direction x,y,z
 run_time = 1e-4  # s
 # time steps of refinement 1, the fields are compared after each
 time_step_max_for_stability = cell_size / (math.sqrt(3) * speed_of_light)
@@ -152,11 +152,12 @@ relative_permittivity = 1
 conductivity = 2e-7  # S/m, damping rate a = conductivity / (2 eps): a run_time = 1.1
 
 # convergence studies: factors dividing cell_size and time_step
+space_study_time_refinement = 4
 space_refinements = (1, 2, 4)
-space_study_time_refinement = 16
-time_study_space_refinement = 2
+
+time_study_space_refinement = 1
 time_refinements = (2, 4, 8)
-reference_time_refinement = 64
+
 quadrature_points_reference_solution = 32
 
 
@@ -237,7 +238,7 @@ if __name__ == "__main__":
         run_refinement(
             space_refinement, space_study_time_refinement, save_full_fields=True
         )
-    for time_refinement in [*time_refinements, reference_time_refinement]:
+    for time_refinement in time_refinements:
         run_refinement(time_study_space_refinement, time_refinement)
     print("Elapsed time is %f seconds." % (time.time() - tic))
 

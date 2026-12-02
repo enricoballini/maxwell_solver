@@ -60,14 +60,11 @@ def convergence_study():
             for refinement in space_refinements
         ]
     ).T
-    references = load_samples(
-        main.time_study_space_refinement, main.reference_time_refinement
-    )
     time_errors = np.array(
         [
             relative_errors(
                 load_samples(main.time_study_space_refinement, refinement),
-                references,
+                exact_samples(main.time_study_space_refinement),
             )
             for refinement in time_refinements
         ]
