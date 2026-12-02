@@ -33,6 +33,10 @@ current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0
 
 # ground
 conductivity_file = "data/conduct.json"
+earth_radius = 6_371_008.8  # m
+projection_center_latitude = 63.83  # degrees, Umeå
+projection_center_longitude = 20.26  # degrees, Umeå
+projection_scale_factor = 1  # length factor at the center
 
 # output
 progress_interval = 1000  # steps

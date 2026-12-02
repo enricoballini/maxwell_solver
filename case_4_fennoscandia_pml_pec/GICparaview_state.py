@@ -1,4 +1,5 @@
 import os
+import sys
 
 import numpy as np
 from paraview import servermanager
@@ -17,6 +18,7 @@ from paraview.simple import (
     SaveState,
     Slice,
     Show,
+    a3DText,
 )
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
@@ -25,8 +27,12 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # fixed length) at about 1000 points spread in the volume, and a horizontal slice on the first node plane with z >= 0 (E at z = 0, B at z = 5 km), log colour scale from 1% to 99% of the nonzero values.
 # Axes with ticks in km (z = 0 at the ground).
 # The grids are loaded but hidden.
+# The center of the map projection (config.py): white vertical line from the ground, labelled with its latitude and longitude.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, case_folder)
+import config  # noqa: E402
+
 folder = os.path.join(case_folder, "results", "paraview")
 view = CreateView("RenderView")
 AssignViewToLayout(view=view, layout=CreateLayout("Layout #1"), hint=0)
@@ -41,6 +47,7 @@ sources = {
         ("dual_grid", "dual_grid.vtp"),
         ("physical_domain_box", "physical_domain_box.vtp"),
         ("pml_outer_box", "pml_outer_box.vtp"),
+        ("projection_center", "projection_center.vtp"),
     ]
 }
 scene = GetAnimationScene()
@@ -90,6 +97,20 @@ current_map.RescaleTransferFunction(0.0, float(np.load(os.path.join(case_folder,
 displays["line_current"].LineWidth = 3
 displays["line_current"].SetScalarBarVisibility(view, True)
 GetScalarBar(current_map, view).Title = "current (A)"
+
+displays["projection_center"].LineWidth = 4
+displays["projection_center"].AmbientColor = displays["projection_center"].DiffuseColor = [1.0, 1.0, 1.0]
+center_bounds = sources["projection_center"].GetDataInformation().GetBounds()
+label = a3DText(
+    registrationName="projection_center_label",
+    Text=f"{config.projection_center_latitude} N, {config.projection_center_longitude} E",
+)
+label_display = Show(label, view)
+label_display.Scale = [80, 80, 80]
+label_display.AmbientColor = label_display.DiffuseColor = [1.0, 1.0, 1.0]
+label_display.Ambient, label_display.Diffuse = 1.0, 0.0
+label_display.Orientation = [90, 0, 0]
+label_display.Translation = [center_bounds[0], center_bounds[2], center_bounds[5] + 40]
 
 view.AxesGrid.Visibility = 1
 view.AxesGrid.XTitle, view.AxesGrid.YTitle, view.AxesGrid.ZTitle = "x (km)", "y (km)", "z (km)"

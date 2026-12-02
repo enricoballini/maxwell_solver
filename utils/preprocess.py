@@ -64,3 +64,75 @@ def check_time_step(
             f"time_step = {time_step} s is not below the stability limit "
             f"{time_step_limit} s"
         )
+
+
+def sinusoidal_projection(latitude, longitude):
+    """Copied from J. Vaverka's script, in m instead of km:
+    /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
+    """
+    x_east = 111320 * (longitude - 15) * np.cos(np.radians(latitude)) + 1073e3
+    y_north = 110574 * (latitude - 50)
+    return np.column_stack([x_east, y_north])
+
+
+def stereographic_projection(
+    latitude, longitude, center_latitude, center_longitude, scale_factor, earth_radius
+):
+    """(x_east, y_north) (m) of points on a sphere, the center point at (0, 0).
+
+    Angles in degrees, earth_radius in m. scale_factor is the length factor at the center.
+    Returns shape (*np.shape(latitude), 2).
+    """
+    latitude = np.radians(latitude)
+    center_latitude = np.radians(center_latitude)
+    longitude_difference = np.radians(longitude - center_longitude)
+    length_factor = (
+        2
+        * scale_factor
+        / (
+            1
+            + np.sin(center_latitude) * np.sin(latitude)
+            + np.cos(center_latitude) * np.cos(latitude) * np.cos(longitude_difference)
+        )
+    )
+    return np.stack(
+        [
+            earth_radius
+            * length_factor
+            * np.cos(latitude)
+            * np.sin(longitude_difference),
+            earth_radius
+            * length_factor
+            * (
+                np.cos(center_latitude) * np.sin(latitude)
+                - np.sin(center_latitude)
+                * np.cos(latitude)
+                * np.cos(longitude_difference)
+            ),
+        ],
+        axis=-1,
+    )
+
+
+def transverse_mercator_projection(
+    latitude, longitude, center_latitude, center_longitude, scale_factor, earth_radius
+):
+    """(x_east, y_north) (m) of points on a sphere, the center point at (0, 0).
+
+    Angles in degrees, earth_radius in m. scale_factor is the length factor on the meridian
+    center_longitude. Returns shape (*np.shape(latitude), 2).
+    """
+    latitude = np.radians(latitude)
+    longitude_difference = np.radians(longitude - center_longitude)
+    return (
+        earth_radius
+        * scale_factor
+        * np.stack(
+            [
+                np.arctanh(np.cos(latitude) * np.sin(longitude_difference)),
+                np.arctan2(np.tan(latitude), np.cos(longitude_difference))
+                - np.radians(center_latitude),
+            ],
+            axis=-1,
+        )
+    )

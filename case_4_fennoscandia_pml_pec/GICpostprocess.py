@@ -6,6 +6,7 @@ import numpy as np
 # Writes the snapshots of GICsimulation.py as ParaView files in results/paraview/; GICparaview_state.py then writes fields.pvsm, which opens them all.
 # E.pvd, B.pvd: vectors on the primal and dual nodes (V/km, nT); line_current.pvd: array current (A); sigma.vti: vector (S/m) on the primal nodes;
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
+# projection_center.vtp: vertical line from the ground at the center of the map projection (config.py), the middle of the grid.
 # The array pml is 1 in the PML (on the grids, boxes, E, B, sigma), dual is 1 on the dual grid. E, B, sigma cover the PML too if the simulation saved it. Coordinates in km, z = 0 at the ground.
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -132,6 +133,8 @@ physical_box = box_edges(position_km(pml_size, pml_size, pml_size), position_km(
 write_polylines("results/paraview/physical_domain_box.vtp", physical_box, cell_arrays={"pml": [0.0] * len(physical_box)})
 outer_box = box_edges(position_km(0, 0, 0), position_km(*extended_shape))
 write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"pml": [1.0] * len(outer_box)})
+projection_center = np.array([position_km(extended_shape[0] / 2, extended_shape[1] / 2, surface_index + height) for height in (0, 20)])
+write_polylines("results/paraview/projection_center.vtp", [projection_center])
 
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]

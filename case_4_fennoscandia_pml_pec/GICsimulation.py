@@ -9,18 +9,10 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping  # noqa: E402
+from utils import preprocess  # noqa: E402
 
 
 from pdb import set_trace as st
-
-
-def sinusoidal_projection(latitude, longitude):
-    """Copied from J. Vaverka's script, in m instead of km:
-    /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
-    """
-    x_east = 111320 * (longitude - 15) * np.cos(np.radians(latitude)) + 1073e3
-    y_north = 110574 * (latitude - 50)
-    return np.column_stack([x_east, y_north])
 
 
 def nearest_data_point_indices(data_points, cell_size, grid_shape):
@@ -37,10 +29,17 @@ def create_ground_conductivity(cell_size, grid_shape, pml_size):
     # Accessed on 30-11-2026 through the EPOS Platform (https://www.epos-eu.org/dataportal)
     with open(config.conductivity_file) as conductivity_file:
         ground_model = json.load(conductivity_file)["Model"]
+    # the center of the projection is the middle of the grid
     nearest_data_point = nearest_data_point_indices(
-        sinusoidal_projection(
-            np.array(ground_model["Latitude"]), np.array(ground_model["Longitude"])
-        ),
+        preprocess.stereographic_projection(
+            np.array(ground_model["Latitude"]),
+            np.array(ground_model["Longitude"]),
+            config.projection_center_latitude,
+            config.projection_center_longitude,
+            config.projection_scale_factor,
+            config.earth_radius,
+        )
+        + cell_size * np.array(grid_shape[:2]) / 2,
         cell_size,
         grid_shape[:2],
     )
