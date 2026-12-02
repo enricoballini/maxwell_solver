@@ -1,5 +1,5 @@
 """Magnetic Gauss law, charge continuity and energy balance (notes, "Checks of the discrete
-invariants"). Rebuild the solver with src/build_library.py first."""
+invariants"). Rebuild the solver with src/build_library.sh first."""
 
 import math
 import os

@@ -1,4 +1,4 @@
-// The C functions that fdtd.py calls through ctypes; build_library.py compiles this file into libfdtd.so.
+// The C functions that fdtd.py calls through ctypes; build_library.sh compiles this file into libfdtd.so.
 #include "simulation.cuh"
 
 static simulation &simulation_at(void *handle) { return *static_cast<simulation *>(handle); }
