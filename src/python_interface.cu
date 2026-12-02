@@ -8,9 +8,18 @@ extern "C"
     void *create_simulation() { return new simulation; }
     void delete_simulation(void *handle) { delete static_cast<simulation *>(handle); }
 
-    void set_pml(void *handle, size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory)
+    void set_vacuum(void *handle, double vacuum_permeability, double vacuum_permittivity)
     {
-        simulation_at(handle).set_pml(pml_layer_count, pml_alpha_max, first_Ex_edge_with_pml_memory);
+        simulation_at(handle).set_vacuum(vacuum_permeability, vacuum_permittivity);
+    }
+
+    void set_pml(void *handle, size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory,
+                 double pml_grading_order, double pml_alpha_grading_order, double pml_kappa_max,
+                 double pml_sigma_max_factor)
+    {
+        simulation_at(handle).set_pml(pml_layer_count, pml_alpha_max, first_Ex_edge_with_pml_memory,
+                                      pml_grading_order, pml_alpha_grading_order, pml_kappa_max,
+                                      pml_sigma_max_factor);
     }
 
     void set_grid(void *handle, real cell_size, real time_step, size_t node_count_x, size_t node_count_y,

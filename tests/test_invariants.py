@@ -27,6 +27,17 @@ i0, i1, j0, k0 = 5, 20, 12, 12
 source = 100e3 * np.exp(-(((np.arange(timeSteps) - 30) / 10) ** 2))
 
 simulation = fdtd.create_simulation()
+fdtd.set_vacuum(simulation, mu0, eps0)
+fdtd.set_pml(
+    simulation,
+    layer_count=10,
+    alpha_max=1e-8,
+    first_ex_edge_with_pml_memory=1,
+    grading_order=3,
+    alpha_grading_order=1,
+    kappa_max=1,
+    sigma_max_factor=0.8,
+)
 fdtd.set_grid(simulation, delX, delT, (Nx, Ny, Nz))
 for axis in "xyz":
     fdtd.set_conductivity(simulation, axis, sigma)

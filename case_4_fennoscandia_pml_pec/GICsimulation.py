@@ -114,7 +114,8 @@ if __name__ == "__main__":
     time_stepping.run_simulation(
         cell_size=config.cell_size,
         time_step=config.time_step,
-        speed_of_light=config.speed_of_light,
+        vacuum_permeability=config.vacuum_permeability,
+        vacuum_permittivity=config.vacuum_permittivity,
         step_count=config.step_count,
         grid_shape=config.grid_shape,
         domain_lengths=(
@@ -125,6 +126,10 @@ if __name__ == "__main__":
         pml_layer_count=config.pml_size,
         alpha_max=config.alpha_max,
         first_ex_edge_with_pml_memory=0,
+        pml_grading_order=config.pml_grading_order,
+        pml_alpha_grading_order=config.pml_alpha_grading_order,
+        pml_kappa_max=config.pml_kappa_max,
+        pml_sigma_max_factor=config.pml_sigma_max_factor,
         conductivity=(sigma_horizontal, sigma_horizontal, sigma_vertical),
         relative_permittivity=(eps_inf,) * 3,
         before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(

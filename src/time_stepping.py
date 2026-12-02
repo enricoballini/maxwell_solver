@@ -8,13 +8,18 @@ from utils import preprocess
 def run_simulation(
     cell_size,
     time_step,
-    speed_of_light,
+    vacuum_permeability,
+    vacuum_permittivity,
     step_count,
     grid_shape,
     domain_lengths,
     pml_layer_count,
     alpha_max,
     first_ex_edge_with_pml_memory,
+    pml_grading_order,
+    pml_alpha_grading_order,
+    pml_kappa_max,
+    pml_sigma_max_factor,
     conductivity,
     relative_permittivity,
     before_magnetic_update,
@@ -27,16 +32,34 @@ def run_simulation(
     after_magnetic_update sees E^n, H^{n+1/2}; add_sources adds J^{n+1/2} after the electric
     update. domain_lengths (m): x, y, z between the PML layers, checked against cell_size.
     conductivity (S/m) and relative_permittivity: one value per axis (x, y, z), each a number
-    or an array on the grid. time_step (s) is checked against the CFL limit, with
-    speed_of_light (m/s).
+    or an array on the grid. time_step (s) is checked against the CFL limit.
+    vacuum_permeability (H/m) and vacuum_permittivity (F/m): mu_0 and epsilon_0.
+    PML: pml_layer_count node layers on every side; sigma and kappa grow with the depth as a
+    polynomial of order pml_grading_order, up to pml_kappa_max and
+    sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 cell_size); alpha grows
+    as a polynomial of order pml_alpha_grading_order, up to alpha_max (S/m).
     """
     preprocess.check_domain_lengths(domain_lengths, cell_size)
     preprocess.check_alpha_max(alpha_max)
     preprocess.check_time_step(
-        time_step, cell_size, relative_permittivity, speed_of_light
+        time_step,
+        cell_size,
+        relative_permittivity,
+        vacuum_permeability,
+        vacuum_permittivity,
     )
     simulation = fdtd.create_simulation()
-    fdtd.set_pml(simulation, pml_layer_count, alpha_max, first_ex_edge_with_pml_memory)
+    fdtd.set_vacuum(simulation, vacuum_permeability, vacuum_permittivity)
+    fdtd.set_pml(
+        simulation,
+        pml_layer_count,
+        alpha_max,
+        first_ex_edge_with_pml_memory,
+        pml_grading_order,
+        pml_alpha_grading_order,
+        pml_kappa_max,
+        pml_sigma_max_factor,
+    )
     fdtd.set_grid(simulation, cell_size, time_step, grid_shape)
     for axis, axis_conductivity, axis_relative_permittivity in zip(
         "xyz", conductivity, relative_permittivity

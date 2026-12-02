@@ -11,7 +11,7 @@ template <typename T>
 __global__ void update_magnetic_field_kernel(
     T *__restrict__ Hx, T *__restrict__ Hy, T *__restrict__ Hz,
     const T *__restrict__ Ex, const T *__restrict__ Ey, const T *__restrict__ Ez,
-    const T H_decay, const T H_curl_E_coefficient,
+    const T H_curl_E_coefficient,
     const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
     const size_t nodes_per_z_layer)
 {
@@ -29,9 +29,9 @@ __global__ void update_magnetic_field_kernel(
         T Ey_here = Ey[node];
         T Ez_here = Ez[node];
 
-        Hx[node] = H_decay * Hx[node] + H_curl_E_coefficient * (-(Ez[next_j] - Ez_here) + (Ey[next_k] - Ey_here));
-        Hy[node] = H_decay * Hy[node] + H_curl_E_coefficient * (-(Ex[next_k] - Ex_here) + (Ez[next_i] - Ez_here));
-        Hz[node] = H_decay * Hz[node] + H_curl_E_coefficient * (-(Ey[next_i] - Ey_here) + (Ex[next_j] - Ex_here));
+        Hx[node] = Hx[node] + H_curl_E_coefficient * (-(Ez[next_j] - Ez_here) + (Ey[next_k] - Ey_here));
+        Hy[node] = Hy[node] + H_curl_E_coefficient * (-(Ex[next_k] - Ex_here) + (Ez[next_i] - Ez_here));
+        Hz[node] = Hz[node] + H_curl_E_coefficient * (-(Ey[next_i] - Ey_here) + (Ex[next_j] - Ex_here));
     }
 }
 

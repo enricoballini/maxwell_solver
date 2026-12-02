@@ -17,7 +17,14 @@ _field_indices = {"Ex": 0, "Ey": 1, "Ez": 2, "Hx": 3, "Hy": 4, "Hz": 5}
 for _function_name, _argument_types in {
     "create_simulation": [],
     "delete_simulation": [ctypes.c_void_p],
-    "set_pml": [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_float, ctypes.c_size_t],
+    "set_vacuum": [ctypes.c_void_p, ctypes.c_double, ctypes.c_double],
+    "set_pml": [
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_float,
+        ctypes.c_size_t,
+        *[ctypes.c_double] * 4,
+    ],
     "set_grid": [
         ctypes.c_void_p,
         ctypes.c_float,
@@ -63,12 +70,31 @@ def delete_simulation(simulation):
     _library.delete_simulation(simulation)
 
 
-def set_pml(simulation, layer_count, alpha_max, first_ex_edge_with_pml_memory):
+def set_vacuum(simulation, vacuum_permeability, vacuum_permittivity):
+    _library.set_vacuum(
+        simulation, float(vacuum_permeability), float(vacuum_permittivity)
+    )
+
+
+def set_pml(
+    simulation,
+    layer_count,
+    alpha_max,
+    first_ex_edge_with_pml_memory,
+    grading_order,
+    alpha_grading_order,
+    kappa_max,
+    sigma_max_factor,
+):
     _library.set_pml(
         simulation,
         int(layer_count),
         float(alpha_max),
         int(first_ex_edge_with_pml_memory),
+        float(grading_order),
+        float(alpha_grading_order),
+        float(kappa_max),
+        float(sigma_max_factor),
     )
 
 

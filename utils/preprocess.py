@@ -41,16 +41,23 @@ def check_alpha_max(alpha_max):
         warnings.warn(f"alpha_max = {alpha_max} is outside [1e-16, 1e-1]", stacklevel=2)
 
 
-def check_time_step(time_step, cell_size, relative_permittivity, speed_of_light):
-    """Stops unless time_step (s) is below the CFL limit sqrt(eps_min) cell_size / (sqrt(3) c).
+def check_time_step(
+    time_step,
+    cell_size,
+    relative_permittivity,
+    vacuum_permeability,
+    vacuum_permittivity,
+):
+    """Stops unless time_step (s) is below the CFL limit cell_size sqrt(mu_0 eps_0 eps_min / 3).
 
     eps_min is the smallest value of relative_permittivity (one number or array per axis);
-    c = speed_of_light (m/s).
+    mu_0 = vacuum_permeability (H/m), eps_0 = vacuum_permittivity (F/m).
     """
-    time_step_limit = (
-        math.sqrt(min(np.min(axis_values) for axis_values in relative_permittivity))
-        * cell_size
-        / (math.sqrt(3) * speed_of_light)
+    time_step_limit = cell_size * math.sqrt(
+        vacuum_permeability
+        * vacuum_permittivity
+        * min(np.min(axis_values) for axis_values in relative_permittivity)
+        / 3
     )
     if time_step >= time_step_limit:
         raise ValueError(

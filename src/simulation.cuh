@@ -1,22 +1,15 @@
 #ifndef SIMULATION_CUH
 #define SIMULATION_CUH
 #include "kernels.cuh"
-#include <algorithm>
 #include <initializer_list>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <vector>
-#ifndef M_PI
-#define M_PI 3.1415926535897
-#endif
 
 using real = float;
 constexpr size_t bytes_per_real = sizeof(real);
 constexpr size_t threads_per_block = 1024;
-constexpr double speed_of_light = 299792458;
-constexpr double vacuum_permeability = 4 * M_PI * 1e-7;
-constexpr double vacuum_permittivity = 1 / speed_of_light / speed_of_light / vacuum_permeability;
 
 [[noreturn]] inline void exit_with_error(const char *message)
 {
@@ -29,8 +22,8 @@ inline size_t blocks_for(size_t thread_count)
   return (thread_count + threads_per_block - 1) / threads_per_block;
 }
 
-// Order of the calls: set_pml (optional) and set_grid, set_conductivity and set_relative_permittivity
-// (optional, default 0 and 1), prepare_time_stepping, then the time steps.
+// Order of the calls: set_vacuum, set_pml and set_grid, then set_conductivity and set_relative_permittivity
+// for the three axes, prepare_time_stepping, then the time steps. Every parameter comes from the caller.
 class simulation
 {
 public:
@@ -56,11 +49,29 @@ public:
     cudaStreamDestroy(stream);
   }
 
-  void set_pml(size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory)
+  // mu_0 (H/m) and epsilon_0 (F/m)
+  void set_vacuum(double vacuum_permeability, double vacuum_permittivity)
+  {
+    this->vacuum_permeability = vacuum_permeability;
+    this->vacuum_permittivity = vacuum_permittivity;
+    vacuum_is_set = true;
+  }
+
+  // sigma and kappa grow with the depth as a polynomial of order pml_grading_order, up to
+  // sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 cell_size) and pml_kappa_max;
+  // alpha grows as a polynomial of order pml_alpha_grading_order, up to pml_alpha_max
+  void set_pml(size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory,
+               double pml_grading_order, double pml_alpha_grading_order, double pml_kappa_max,
+               double pml_sigma_max_factor)
   {
     this->pml_layer_count = pml_layer_count;
     this->pml_alpha_max = pml_alpha_max;
     this->first_Ex_edge_with_pml_memory = first_Ex_edge_with_pml_memory;
+    this->pml_grading_order = pml_grading_order;
+    this->pml_alpha_grading_order = pml_alpha_grading_order;
+    this->pml_kappa_max = pml_kappa_max;
+    this->pml_sigma_max_factor = pml_sigma_max_factor;
+    pml_is_set = true;
   }
 
   void set_grid(real cell_size, real time_step, size_t node_count_x, size_t node_count_y, size_t node_count_z)
@@ -75,11 +86,6 @@ public:
     this->node_count_z = node_count_z;
     nodes_per_z_layer = node_count_x * node_count_y;
     node_count = nodes_per_z_layer * node_count_z;
-    for (int axis = 0; axis < 3; axis++)
-    {
-      relative_permittivity_at_E[axis].assign(node_count, 1.0);
-      conductivity_at_E[axis].assign(node_count, 0.0);
-    }
   }
 
   size_t node_count_along(int axis) const
@@ -93,14 +99,14 @@ public:
   {
     if (!grid_is_set)
       exit_with_error("set_conductivity: call set_grid first.");
-    std::copy(values, values + node_count, conductivity_at_E[axis].begin());
+    conductivity_at_E[axis].assign(values, values + node_count);
   }
 
   void set_relative_permittivity(int axis, const real *values)
   {
     if (!grid_is_set)
       exit_with_error("set_relative_permittivity: call set_grid first.");
-    std::copy(values, values + node_count, relative_permittivity_at_E[axis].begin());
+    relative_permittivity_at_E[axis].assign(values, values + node_count);
   }
 
   // Allocates the fields and the PML memory (all zero) and computes the update coefficients.
@@ -108,6 +114,13 @@ public:
   {
     if (!grid_is_set)
       exit_with_error("prepare_time_stepping: call set_grid first.");
+    if (!vacuum_is_set)
+      exit_with_error("prepare_time_stepping: call set_vacuum first.");
+    if (!pml_is_set)
+      exit_with_error("prepare_time_stepping: call set_pml first.");
+    for (int axis = 0; axis < 3; axis++)
+      if (conductivity_at_E[axis].empty() || relative_permittivity_at_E[axis].empty())
+        exit_with_error("prepare_time_stepping: call set_conductivity and set_relative_permittivity for every axis first.");
     if (time_stepping_is_prepared)
       exit_with_error("prepare_time_stepping: already called.");
     time_stepping_is_prepared = true;
@@ -116,16 +129,14 @@ public:
     upload_pml_coefficients(kappa_at_E_depth);
     upload_E_coefficients(kappa_at_E_depth);
 
-    const real magnetic_conductivity = 0;
-    H_decay = (1 - magnetic_conductivity * time_step / 2 / vacuum_permeability) / (1 + magnetic_conductivity * time_step / 2 / vacuum_permeability);
-    H_curl_E_coefficient = time_step / vacuum_permeability / (1 + magnetic_conductivity * time_step / 2 / vacuum_permeability) / cell_size;
+    H_curl_E_coefficient = time_step / vacuum_permeability / cell_size;
   }
 
   void update_magnetic_field()
   {
     update_magnetic_field_kernel<<<blocks_for(node_count), threads_per_block, 0, stream>>>(
         Hx_device, Hy_device, Hz_device, Ex_device, Ey_device, Ez_device,
-        H_decay, H_curl_E_coefficient, node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+        H_curl_E_coefficient, node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
   }
 
   void add_pml_correction_to_magnetic_field()
@@ -252,10 +263,7 @@ private:
   // mirrored in the high layer.
   void upload_pml_coefficients(std::vector<real> &kappa_at_E_depth)
   {
-    const real grading_order = 3;
-    const real alpha_grading_order = 1.0;
-    const real kappa_max = 1.0;
-    const real sigma_max = 0.8 * (grading_order + 1.0) / (sqrt(vacuum_permeability / vacuum_permittivity) * cell_size);
+    const real sigma_max = pml_sigma_max_factor * (pml_grading_order + 1.0) / (sqrt(vacuum_permeability / vacuum_permittivity) * cell_size);
     std::vector<real> memory_decay_E(2 * pml_layer_count, 0.0);
     std::vector<real> derivative_weight_E(2 * pml_layer_count, 0.0);
     std::vector<real> memory_decay_H(2 * pml_layer_count, 0.0);
@@ -263,9 +271,9 @@ private:
 
     for (size_t depth = 0; depth < pml_layer_count; depth++)
     {
-      const real sigma = sigma_max * pow(((pml_layer_count - depth - 1) / (pml_layer_count - 1.0)), grading_order);
-      const real alpha = pml_alpha_max * pow(((depth + 1 - 1.0) / (pml_layer_count - 1.0)), alpha_grading_order);
-      const real kappa = 1.0 + (kappa_max - 1.0) * pow(((pml_layer_count - depth - 1) / (pml_layer_count - 1.0)), grading_order);
+      const real sigma = sigma_max * pow(((pml_layer_count - depth - 1) / (pml_layer_count - 1.0)), pml_grading_order);
+      const real alpha = pml_alpha_max * pow(((depth + 1 - 1.0) / (pml_layer_count - 1.0)), pml_alpha_grading_order);
+      const real kappa = 1.0 + (pml_kappa_max - 1.0) * pow(((pml_layer_count - depth - 1) / (pml_layer_count - 1.0)), pml_grading_order);
       const real memory_decay = exp(-(sigma / kappa + alpha) * time_step / vacuum_permittivity);
       real derivative_weight;
       if ((sigma == 0.0) && (alpha == 0.0) && ((depth + 1) == (pml_layer_count - 1)))
@@ -281,9 +289,9 @@ private:
 
     for (size_t depth = 0; depth + 1 < pml_layer_count; depth++)
     {
-      const real sigma = sigma_max * pow(((pml_layer_count - depth - 1 - 0.5) / (pml_layer_count - 1.0)), grading_order);
-      const real alpha = pml_alpha_max * pow(((depth + 1 - 0.5) / (pml_layer_count - 1.0)), alpha_grading_order);
-      const real kappa = 1.0 + (kappa_max - 1.0) * pow(((pml_layer_count - depth - 1 - 0.5) / (pml_layer_count - 1.0)), grading_order);
+      const real sigma = sigma_max * pow(((pml_layer_count - depth - 1 - 0.5) / (pml_layer_count - 1.0)), pml_grading_order);
+      const real alpha = pml_alpha_max * pow(((depth + 1 - 0.5) / (pml_layer_count - 1.0)), pml_alpha_grading_order);
+      const real kappa = 1.0 + (pml_kappa_max - 1.0) * pow(((pml_layer_count - depth - 1 - 0.5) / (pml_layer_count - 1.0)), pml_grading_order);
       const real memory_decay = exp(-(sigma / kappa + alpha) * time_step / vacuum_permittivity);
       const real derivative_weight = sigma / kappa / (sigma + kappa * alpha) * (memory_decay - 1.0);
       memory_decay_H[depth] = memory_decay;
@@ -375,11 +383,20 @@ private:
 
   cudaStream_t stream;
   bool grid_is_set = false;
+  bool vacuum_is_set = false;
+  bool pml_is_set = false;
   bool time_stepping_is_prepared = false;
 
-  size_t pml_layer_count = 10;
-  real pml_alpha_max = 1e-8;
-  size_t first_Ex_edge_with_pml_memory = 1;
+  double vacuum_permeability = 0;
+  double vacuum_permittivity = 0;
+
+  size_t pml_layer_count = 0;
+  real pml_alpha_max = 0;
+  size_t first_Ex_edge_with_pml_memory = 0;
+  double pml_grading_order = 0;
+  double pml_alpha_grading_order = 0;
+  double pml_kappa_max = 0;
+  double pml_sigma_max_factor = 0;
 
   real cell_size = 0;
   real time_step = 0;
@@ -394,7 +411,6 @@ private:
 
   std::vector<real> conductivity_at_E[3];
   std::vector<real> relative_permittivity_at_E[3];
-  real H_decay = 0;
   real H_curl_E_coefficient = 0;
 
   real *Ex_device = nullptr;

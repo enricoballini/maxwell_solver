@@ -141,6 +141,10 @@ domain_z_length = 100_000  # m
 # PML
 pml_layer_count = 10  # node layers on every side, at every refinement
 alpha_max = 1e-8
+pml_grading_order = 3
+pml_alpha_grading_order = 1
+pml_kappa_max = 1
+pml_sigma_max_factor = 0.8
 pml_width = (pml_layer_count - 1) * cell_size  # m, at refinement 1
 
 # current sheet along x, on all J_x nodes of one z plane, PML included
@@ -201,13 +205,18 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
     time_stepping.run_simulation(
         cell_size=refined_cell_size,
         time_step=refined_time_step,
-        speed_of_light=speed_of_light,
+        vacuum_permeability=vacuum_permeability,
+        vacuum_permittivity=vacuum_permittivity,
         step_count=refined_step_count,
         grid_shape=refined_grid_shape,
         domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
         pml_layer_count=pml_layer_count,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=(conductivity,) * 3,
         relative_permittivity=(relative_permittivity,) * 3,
         before_magnetic_update=before_magnetic_update,

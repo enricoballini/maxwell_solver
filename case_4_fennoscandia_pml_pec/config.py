@@ -1,6 +1,8 @@
 import math
 
 speed_of_light = 299792458  # m/s
+vacuum_permeability = 4 * math.pi * 1e-7  # H/m
+vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 
 # grid
 cell_size = 10_000  # m
@@ -13,6 +15,10 @@ step_count = 300_000
 # PML
 pml_size = 10  # cells on every side
 alpha_max = 1e-8
+pml_grading_order = 3
+pml_alpha_grading_order = 1
+pml_kappa_max = 1
+pml_sigma_max_factor = 0.8
 grid_shape = tuple(
     round(length / cell_size) + 2 * pml_size
     for length in (domain_x_length, domain_y_length, domain_z_length)
