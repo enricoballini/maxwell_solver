@@ -4,14 +4,19 @@ speed_of_light = 299792458  # m/s
 
 # grid
 cell_size = 10_000  # m
-domain_shape = (230, 260, 30)  # cells without the PML
+domain_x_length = 2_300_000  # m, between the PML layers
+domain_y_length = 2_600_000  # m
+domain_z_length = 300_000  # m
 time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
 step_count = 300_000
 
 # PML
 pml_size = 10  # cells on every side
 alpha_max = 1e-8
-grid_shape = tuple(cells + 2 * pml_size for cells in domain_shape)
+grid_shape = tuple(
+    round(length / cell_size) + 2 * pml_size
+    for length in (domain_x_length, domain_y_length, domain_z_length)
+)
 
 # line current
 current_peak = 100e3  # A

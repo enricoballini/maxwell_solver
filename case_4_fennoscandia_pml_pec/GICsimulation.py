@@ -8,7 +8,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd  # noqa: E402
+from src import fdtd, time_stepping  # noqa: E402
 
 
 from pdb import set_trace as st
@@ -73,6 +73,17 @@ def create_source(step_count, time_step, current_peak, current_peak_time, curren
     )
 
 
+def save_fields(simulation, iteration):
+    np.savez(
+        f"results/fields_{iteration:06d}.npz",
+        step=iteration,
+        **{
+            name: fdtd.read_field(simulation, name)
+            for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
+        },
+    )
+
+
 if __name__ == "__main__":
     fdtd.reset_gpu()
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -99,56 +110,38 @@ if __name__ == "__main__":
         ground_conductivity=ground_conductivity,
     )
 
-    # FDTD
-    simulation = fdtd.create_simulation()
-    fdtd.set_pml(
-        simulation,
-        config.pml_size,
-        config.alpha_max,
-        first_ex_edge_with_pml_memory=0,
-    )
-    fdtd.set_grid(simulation, config.cell_size, config.time_step, config.grid_shape)
-    fdtd.set_conductivity(simulation, "x", sigma_horizontal)
-    fdtd.set_conductivity(simulation, "y", sigma_horizontal)
-    fdtd.set_conductivity(simulation, "z", sigma_vertical)
-    for axis in "xyz":
-        fdtd.set_relative_permittivity(simulation, axis, eps_inf)
-    fdtd.prepare_time_stepping(simulation)
-
     tic = time.time()
-    for i in range(0, config.step_count):
-        fdtd.update_magnetic_field(simulation)
-        fdtd.add_pml_correction_to_magnetic_field(simulation)
-        fdtd.update_electric_field(simulation)
-        fdtd.add_pml_correction_to_electric_field(simulation)
-        fdtd.add_current_density(
-            simulation,
-            config.current_axis,
-            config.current_indices[::2],
-            np.full(
-                np.subtract(config.current_indices[1::2], config.current_indices[::2]) + 1,
-                source_current[i] / config.cell_size**2,  # A/m^2
-            ),
-        )
-
-        if np.mod(i, config.progress_interval) == 0:
-            print(
-                f"step {i}/{config.step_count}, elapsed {time.time() - tic:.1f} s",
-                flush=True,
-            )
-        if np.mod(i, config.snapshot_interval) == 0:
-            np.savez(
-                f"results/fields_{i:06d}.npz",
-                step=i,
-                **{
-                    name: fdtd.read_field(simulation, name)
-                    for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
-                },
-            )
+    time_stepping.run_simulation(
+        cell_size=config.cell_size,
+        time_step=config.time_step,
+        step_count=config.step_count,
+        grid_shape=config.grid_shape,
+        domain_lengths=(
+            config.domain_x_length,
+            config.domain_y_length,
+            config.domain_z_length,
+        ),
+        pml_layer_count=config.pml_size,
+        alpha_max=config.alpha_max,
+        first_ex_edge_with_pml_memory=0,
+        conductivity=(sigma_horizontal, sigma_horizontal, sigma_vertical),
+        relative_permittivity=(eps_inf,) * 3,
+        before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
+            step_count=config.step_count,
+            progress_interval=config.progress_interval,
+            snapshot_interval=config.snapshot_interval,
+            save_snapshot=save_fields,
+        ),
+        after_magnetic_update=time_stepping.do_nothing,
+        add_sources=time_stepping.make_box_current_hook(
+            current_axis=config.current_axis,
+            box_indices=config.current_indices,
+            current_series=source_current,
+            cell_size=config.cell_size,
+        ),
+    )
 
     print("Elapsed time is %f seconds." % (time.time() - tic))
-
-    fdtd.delete_simulation(simulation)
 
     fdtd.reset_gpu()
 

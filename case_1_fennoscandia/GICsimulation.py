@@ -2,13 +2,12 @@ import math
 import os
 import sys
 import time
-from types import SimpleNamespace
 
 import h5py
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd  # noqa: E402
+from src import fdtd, time_stepping  # noqa: E402
 
 # Python translation of GICsimulation.m. Indices are 0-based: MATLAB index k -> k-1, range a:b -> a-1:b.
 
@@ -25,6 +24,8 @@ unit = 10**3
 delX = 10 * unit
 delT = 0.99 * delX / (math.sqrt(3) * clight)
 timeSteps = 300000
+progress_interval = 1000  # steps
+snapshot_interval = 10_000  # steps
 distancePML = 10
 
 
@@ -41,21 +42,17 @@ g = Amax * np.exp(-((t - t0) ** 2) / (2 * sigma**2))
 np.savez("results/source.npz", dt=dt, g=g[0:timeSteps])  # the part of g the solver uses
 
 
-####save optimization parameters
-constSim = SimpleNamespace()
-constSim.delX = delX
-constSim.delT = delT
-constSim.timeSteps = timeSteps
-
-constSim.Dim = [230, 260, 30]
+domain_x_length = 2_300_000  # m, between the PML layers
+domain_y_length = 2_600_000  # m
+domain_z_length = 300_000  # m
 ####save path
 flag_plot = 1
 
 # --------------------project_FDTD_3D-----------------------
 pml_size = 10
-extend_dimX = constSim.Dim[0] + 2 * pml_size
-extend_dimY = constSim.Dim[1] + 2 * pml_size
-extend_dimZ = constSim.Dim[2] + 2 * pml_size
+extend_dimX = round(domain_x_length / delX) + 2 * pml_size
+extend_dimY = round(domain_y_length / delX) + 2 * pml_size
+extend_dimZ = round(domain_z_length / delX) + 2 * pml_size
 
 # # # #  Extend Dielectric profile for the CPML boundary condition
 
@@ -89,49 +86,46 @@ np.savez(
     surface_index=ground_layers,
     current_indices=current_indices,
 )
-# FDTD
-simulation = fdtd.create_simulation()
-fdtd.set_pml(simulation, pml_size, 0.08, first_ex_edge_with_pml_memory=1)
-fdtd.set_grid(simulation, delX, delT, (extend_dimX, extend_dimY, extend_dimZ))
-fdtd.set_conductivity(simulation, "x", sigma_sx)
-fdtd.set_conductivity(simulation, "y", sigma_sy)
-fdtd.set_conductivity(simulation, "z", sigma_sz)
-fdtd.set_relative_permittivity(simulation, "x", eps_infx)
-fdtd.set_relative_permittivity(simulation, "y", eps_infy)
-fdtd.set_relative_permittivity(simulation, "z", eps_infz)
-fdtd.prepare_time_stepping(simulation)
-tic = time.time()
-for i in range(0, timeSteps):
-    fdtd.update_magnetic_field(simulation)
-    fdtd.add_pml_correction_to_magnetic_field(simulation)
-    fdtd.update_electric_field(simulation)
-    fdtd.add_pml_correction_to_electric_field(simulation)
-    fdtd.add_current_density(
-        simulation,
-        "x",
-        current_indices[::2],
-        np.full(
-            np.subtract(current_indices[1::2], current_indices[::2]) + 1,
-            g[i] / delX**2,  # A/m^2
-        ),
+
+
+def save_fields(simulation, iteration):
+    np.savez(
+        f"results/fields_{iteration:06d}.npz",
+        step=iteration,
+        **{
+            name: fdtd.read_field(simulation, name)
+            for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
+        },
     )
 
-    if np.mod(i, 1000) == 0:
-        print(f"step {i}/{timeSteps}, elapsed {time.time() - tic:.1f} s", flush=True)
-    if np.mod(i, 10000) == 0:
-        np.savez(
-            f"results/fields_{i:06d}.npz",
-            step=i,
-            **{
-                name: fdtd.read_field(simulation, name)
-                for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
-            },
-        )
+
+# FDTD
+tic = time.time()
+time_stepping.run_simulation(
+    cell_size=delX,
+    time_step=delT,
+    step_count=timeSteps,
+    grid_shape=(extend_dimX, extend_dimY, extend_dimZ),
+    domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
+    pml_layer_count=pml_size,
+    alpha_max=0.08,
+    first_ex_edge_with_pml_memory=1,
+    conductivity=(sigma_sx, sigma_sy, sigma_sz),
+    relative_permittivity=(eps_infx, eps_infy, eps_infz),
+    before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
+        step_count=timeSteps,
+        progress_interval=progress_interval,
+        snapshot_interval=snapshot_interval,
+        save_snapshot=save_fields,
+    ),
+    after_magnetic_update=time_stepping.do_nothing,
+    add_sources=time_stepping.make_box_current_hook(
+        current_axis="x", box_indices=current_indices, current_series=g, cell_size=delX
+    ),
+)
 
 
 print("Elapsed time is %f seconds." % (time.time() - tic))
-
-fdtd.delete_simulation(simulation)
 
 fdtd.reset_gpu()
 
