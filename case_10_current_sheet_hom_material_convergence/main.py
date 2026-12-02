@@ -119,7 +119,7 @@ def node_positions(cell_size, node_indices, offset):
     )
 
 
-speed_of_light = 299792458  # m/s
+speed_of_light = 1e6  # 299_792_458  # m/s
 vacuum_permeability = 4e-7 * math.pi  # H/m
 vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
 electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
@@ -130,6 +130,7 @@ cell_size = 2_000  # m # same cell size in each direction x,y,z
 run_time = 1e-4  # s
 # time steps of refinement 1, the fields are compared after each
 time_step_max_for_stability = cell_size / (math.sqrt(3) * speed_of_light)
+print(f"\ntime_step_max_for_stability = {time_step_max_for_stability:.6e}")
 step_count = math.ceil(run_time / (0.99 * time_step_max_for_stability))
 time_step = run_time / step_count  # s
 
@@ -159,7 +160,7 @@ conductivity = 2e-7  # S/m, damping rate a = conductivity / (2 eps): a run_time 
 space_study_time_refinement = 4
 space_refinements = (1, 2, 4)
 
-time_study_space_refinement = 1
+time_study_space_refinement = 8
 time_refinements = (2, 4, 8)
 
 quadrature_points_reference_solution = 32
@@ -229,10 +230,10 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
         B=B_samples,
     )
     print(
-        f"cell size {refined_cell_size / 1e3:g} km, "
-        f"time step {refined_time_step * 1e6:.3g} us: "
+        f"cell size {refined_cell_size:.3e} m, "
+        f"time step {refined_time_step:.3e} s: "
         f"grid {refined_grid_shape}, {refined_step_count} steps, "
-        f"{time.time() - tic:.1f} s",
+        f"{time.time() - tic:.3e} s",
         flush=True,
     )
 
@@ -249,7 +250,7 @@ if __name__ == "__main__":
         )
     for time_refinement in time_refinements:
         run_refinement(time_study_space_refinement, time_refinement)
-    print("Elapsed time is %f seconds." % (time.time() - tic))
+    print("Elapsed time is %e seconds." % (time.time() - tic))
 
     fdtd.reset_gpu()
 
