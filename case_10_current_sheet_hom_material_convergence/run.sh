@@ -1,4 +1,5 @@
 #!/bin/bash
+clear
 set -e -o pipefail
 cd "$(dirname "$0")"
 

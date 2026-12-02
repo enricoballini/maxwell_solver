@@ -1,7 +1,7 @@
 import os
 import shutil
 
-import config
+import main
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,25 +11,25 @@ plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8
 
 
 def load_samples(space_refinement, time_refinement):
-    run = np.load(config.run_file(space_refinement, time_refinement))
+    run = np.load(f"results/run_space{space_refinement}_time{time_refinement}.npz")
     return np.stack([run["E"], run["B"]], axis=1)  # (sample, E or B, component, y, z)
 
 
 def exact_samples(space_refinement):
-    cell_size = config.cell_size / space_refinement
-    error_nodes = config.error_nodes(space_refinement)
-    for sample in range(1, config.step_count + 1):
+    cell_size = main.cell_size / space_refinement
+    error_nodes = main.error_nodes(space_refinement)
+    for sample in range(1, main.step_count + 1):
         yield np.array(
             [
                 [
-                    config.reference_solution(
-                        *config.node_positions(cell_size, error_nodes, offset),
-                        sample * config.time_step,
+                    main.reference_solution(
+                        *main.node_positions(cell_size, error_nodes, offset),
+                        sample * main.time_step,
                     )[field][component, 0]
                     for component, offset in enumerate(offsets)
                 ]
                 for field, offsets in enumerate(
-                    [config.electric_offsets, config.magnetic_offsets]
+                    [main.electric_offsets, main.magnetic_offsets]
                 )
             ]
         )
@@ -49,33 +49,33 @@ def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
 
 
 def convergence_study():
-    space_refinements = np.array(config.space_refinements)
-    time_refinements = np.array(config.time_refinements)
+    space_refinements = np.array(main.space_refinements)
+    time_refinements = np.array(main.time_refinements)
     space_errors = np.array(
         [
             relative_errors(
-                load_samples(refinement, config.space_study_time_refinement),
+                load_samples(refinement, main.space_study_time_refinement),
                 exact_samples(refinement),
             )
             for refinement in space_refinements
         ]
     ).T
     references = load_samples(
-        config.time_study_space_refinement, config.reference_time_refinement
+        main.time_study_space_refinement, main.reference_time_refinement
     )
     time_errors = np.array(
         [
             relative_errors(
-                load_samples(config.time_study_space_refinement, refinement),
+                load_samples(main.time_study_space_refinement, refinement),
                 references,
             )
             for refinement in time_refinements
         ]
     ).T
-    cell_sizes = config.cell_size / space_refinements / 1e3  # km
-    time_steps = config.time_step / time_refinements * 1e6  # us
-    fixed_time_step = config.time_step / config.space_study_time_refinement * 1e6
-    fixed_cell_size = config.cell_size / config.time_study_space_refinement / 1e3
+    cell_sizes = main.cell_size / space_refinements / 1e3  # km
+    time_steps = main.time_step / time_refinements * 1e6  # us
+    fixed_time_step = main.time_step / main.space_study_time_refinement * 1e6
+    fixed_cell_size = main.cell_size / main.time_study_space_refinement / 1e3
 
     for cell_size, error in zip(cell_sizes, space_errors.T):
         print(
@@ -134,10 +134,8 @@ def convergence_study():
 
 
 def position_km(node_indices, space_refinement):
-    origin = [config.pml_width, config.pml_width, config.sheet_z]
-    return (
-        np.asarray(node_indices) * config.cell_size / space_refinement - origin
-    ) / 1e3
+    origin = [main.pml_width, main.pml_width, main.sheet_z]
+    return (np.asarray(node_indices) * main.cell_size / space_refinement - origin) / 1e3
 
 
 def pml_nodes(shape, is_dual, space_refinement):
@@ -145,10 +143,10 @@ def pml_nodes(shape, is_dual, space_refinement):
     in_pml[
         tuple(
             slice(
-                config.pml_layer_count - 1,
-                n - config.pml_layer_count + (0 if is_dual else 1),
+                main.pml_layer_count - 1,
+                n - main.pml_layer_count + (0 if is_dual else 1),
             )
-            for n in config.grid_shape(space_refinement)
+            for n in main.grid_shape(space_refinement)
         )
     ] = 0
     return in_pml
@@ -168,7 +166,7 @@ def write_image_data(path, origin, point_arrays, space_refinement):
         file.write(
             '<?xml version="1.0"?>\n'
             '<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt64">\n'
-            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(config.cell_size / space_refinement / 1e3)] * 3)}">\n'
+            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(main.cell_size / space_refinement / 1e3)] * 3)}">\n'
             f'<Piece Extent="{extent}">\n<PointData {active}="{first_name}">{data_arrays}</PointData>\n</Piece>\n</ImageData>\n'
             '<AppendedData encoding="raw">\n_'.encode()
         )
@@ -223,16 +221,16 @@ def box_edges(low_corner, high_corner):
 
 def grid_planes(is_dual, space_refinement):
     shift = 0.5 if is_dual else 0
-    grid_shape = config.grid_shape(space_refinement)
+    grid_shape = main.grid_shape(space_refinement)
     node_count = [n - 1 if is_dual else n for n in grid_shape]
-    first_physical_node = config.pml_layer_count - 1
+    first_physical_node = main.pml_layer_count - 1
     last_physical_node = [
-        n - config.pml_layer_count - (1 if is_dual else 0) for n in grid_shape
+        n - main.pml_layer_count - (1 if is_dual else 0) for n in grid_shape
     ]
     plane_nodes = [
         grid_shape[0] // 2,
         grid_shape[1] // 2,
-        config.node_index(config.sheet_z, space_refinement),
+        main.node_index(main.sheet_z, space_refinement),
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(plane_nodes):
@@ -257,9 +255,9 @@ def grid_planes(is_dual, space_refinement):
 
 
 def write_paraview_files(space_refinement):
-    folder = config.paraview_folder(space_refinement)
-    cell_size = config.cell_size / space_refinement
-    grid_shape = config.grid_shape(space_refinement)
+    folder = f"results/paraview/space{space_refinement}"
+    cell_size = main.cell_size / space_refinement
+    grid_shape = main.grid_shape(space_refinement)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(f"{folder}/steps")
 
@@ -268,13 +266,13 @@ def write_paraview_files(space_refinement):
     for name, low_node, high_node, in_pml in [
         (
             "domain_box",
-            [config.node_index(config.pml_width, space_refinement)] * 3,
+            [main.node_index(main.pml_width, space_refinement)] * 3,
             [
-                config.node_index(config.pml_width + length, space_refinement)
+                main.node_index(main.pml_width + length, space_refinement)
                 for length in (
-                    config.domain_x_length,
-                    config.domain_y_length,
-                    config.domain_z_length,
+                    main.domain_x_length,
+                    main.domain_y_length,
+                    main.domain_z_length,
                 )
             ],
             0.0,
@@ -292,28 +290,28 @@ def write_paraview_files(space_refinement):
         f"{folder}/sigma.vti",
         position_km([0, 0, 0], space_refinement),
         {
-            "sigma": np.full((*primal_shape, 3), config.conductivity),
+            "sigma": np.full((*primal_shape, 3), main.conductivity),
             "pml": pml_nodes(primal_shape, False, space_refinement),
         },
         space_refinement,
     )
 
     current_positions = [
-        config.node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
-        for offset in config.electric_offsets
+        main.node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
+        for offset in main.electric_offsets
     ]
     time_steps = {"E": [], "B": [], "J": []}
-    for sample in range(1, config.step_count + 1):
-        t = sample * config.time_step
+    for sample in range(1, main.step_count + 1):
+        t = sample * main.time_step
         print(
-            f"space {space_refinement}, snapshot {sample}/{config.step_count}: "
+            f"space {space_refinement}, snapshot {sample}/{main.step_count}: "
             f"t = {t * 1e3:.3f} ms",
             flush=True,
         )
-        fields = np.load(config.fields_file(space_refinement, sample))
+        fields = np.load(f"results/fields_space{space_refinement}_{sample:04d}.npz")
         current_density = np.array(
             [
-                config.source_current(*positions, t, cell_size)[component]
+                main.source_current(*positions, t, cell_size)[component]
                 for component, positions in enumerate(current_positions)
             ]
         )
@@ -350,5 +348,5 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results/figures", exist_ok=True)
     convergence_study()
-    for space_refinement in config.space_refinements:
+    for space_refinement in main.space_refinements:
         write_paraview_files(space_refinement)

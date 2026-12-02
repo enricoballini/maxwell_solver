@@ -1,93 +1,227 @@
+import math
 import os
 import sys
 import time
 
-import config
 import numpy as np
+from scipy.special import i0e, i1e
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd  # noqa: E402
+from src import fdtd, time_stepping  # noqa: E402
+
+# problem setup and data: ---------------------------------------------------
 
 
-def create_simulation(cell_size, time_step, grid_shape):
-    simulation = fdtd.create_simulation()
-    fdtd.set_pml(
-        simulation,
-        config.pml_layer_count,
-        config.alpha_max,
-        first_ex_edge_with_pml_memory=0,
+def sheet_current(time):
+    return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
+
+
+def source_current(x, y, z, time, cell_size):
+    """J (A/m^2) at (x, y, z): the sheet as its mean over a dual face of height cell_size."""
+    current_density = np.zeros((3, *np.broadcast(x, y, z).shape))
+    current_density[0] = (
+        sheet_current(time) / cell_size * (np.abs(z - sheet_z) < cell_size / 2)
     )
-    fdtd.set_grid(simulation, cell_size, time_step, grid_shape)
-    for axis in "xyz":
-        fdtd.set_conductivity(simulation, axis, config.conductivity)
-        fdtd.set_relative_permittivity(simulation, axis, config.relative_permittivity)
-    fdtd.prepare_time_stepping(simulation)
-    return simulation
+    return current_density
 
 
-def read_vector_field(simulation, field_symbol):
-    return np.array(
-        [fdtd.read_field(simulation, field_symbol + axis) for axis in "xyz"]
+def reference_solution(x, y, z, time):
+    """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
+    height = np.broadcast_to(z - sheet_z, np.broadcast(x, y, z).shape)
+    permittivity = relative_permittivity * vacuum_permittivity
+    wave_speed = 1 / math.sqrt(vacuum_permeability * permittivity)
+    damping_rate = conductivity / (2 * permittivity)
+    arrival_time = np.abs(height) / wave_speed
+
+    # Gauss-Legendre quadrature of the tail over the delays from arrival_time to time
+    quadrature_nodes, quadrature_weights = np.polynomial.legendre.leggauss(
+        quadrature_points_reference_solution
+    )
+    since_arrival = np.maximum(time - arrival_time, 0)[..., None]
+    delay = arrival_time[..., None] + since_arrival * (quadrature_nodes + 1) / 2
+    root = np.sqrt(np.maximum(delay**2 - arrival_time[..., None] ** 2, 0))
+    damping = np.exp(
+        -damping_rate * (delay - root)
+    )  # damping * i0e = e^(-a delay) I_0(a root)
+    bessel_1_over_root = np.divide(
+        damping * i1e(damping_rate * root),
+        root,
+        out=np.zeros_like(root),
+        where=root > 0,
+    )
+    weighted_current = (
+        sheet_current(time - delay) * since_arrival * quadrature_weights / 2
     )
 
-
-def run_simulation(space_refinement, time_refinement, save_full_fields=False):
-    cell_size = config.cell_size / space_refinement
-    time_step = config.time_step / time_refinement
-    step_count = config.step_count * time_refinement
-    grid_shape = config.grid_shape(space_refinement)
-    assert time_refinement >= space_refinement, "time step above the stability limit"
-    assert (config.sheet_z / cell_size).is_integer(), "sheet not on J_x nodes"
-    current_positions = [
-        config.node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
-        for offset in config.electric_offsets
-    ]
-    error_region = np.ix_(range(3), *config.error_nodes(space_refinement))
-
-    simulation = create_simulation(cell_size, time_step, grid_shape)
-    E_samples, B_samples = [], []
-    tic = time.time()
-    for step in range(step_count + 1):
-        is_sample = step > 0 and step % time_refinement == 0
-        if is_sample:
-            previous_H = read_vector_field(simulation, "H")  # H^{n-1/2}
-        fdtd.update_magnetic_field(simulation)
-        fdtd.add_pml_correction_to_magnetic_field(simulation)
-        if is_sample:
-            E = read_vector_field(simulation, "E")  # E^n
-            B = (  # B^n
-                config.vacuum_permeability
-                * (previous_H + read_vector_field(simulation, "H"))
-                / 2
+    front = np.exp(-damping_rate * arrival_time) * sheet_current(time - arrival_time)
+    electric, magnetic = np.zeros((2, 3, *height.shape))
+    electric[0] = (
+        -vacuum_permeability
+        * wave_speed
+        / 2
+        * (
+            front
+            - damping_rate
+            * np.sum(
+                (damping * i0e(damping_rate * root) - delay * bessel_1_over_root)
+                * weighted_current,
+                axis=-1,
             )
-            E_samples.append(E[error_region][:, 0])
-            B_samples.append(B[error_region][:, 0])
-            if save_full_fields:
-                np.savez(
-                    config.fields_file(space_refinement, step // time_refinement),
-                    E=E,
-                    B=B,
-                )
-        if step == step_count:
-            break
-        fdtd.update_electric_field(simulation)
-        fdtd.add_pml_correction_to_electric_field(simulation)
-        for component, positions in enumerate(current_positions):
-            current_density = config.source_current(  # J^{n+1/2}
-                *positions, (step + 0.5) * time_step, cell_size
-            )[component]
-            if current_density.any():
-                fdtd.add_current_density(
-                    simulation, "xyz"[component], (0, 0, 0), current_density
-                )
-    fdtd.delete_simulation(simulation)
+        )
+    )
+    magnetic[1] = (
+        -vacuum_permeability
+        / 2
+        * np.sign(height)
+        * (
+            front
+            + damping_rate
+            * arrival_time
+            * np.sum(bessel_1_over_root * weighted_current, axis=-1)
+        )
+    )
+    return electric, magnetic
 
+
+def node_index(position, space_refinement):
+    return round(position * space_refinement / cell_size)
+
+
+def grid_shape(space_refinement):
+    return tuple(
+        node_index(domain_length + 2 * pml_width, space_refinement) + 1
+        for domain_length in (domain_x_length, domain_y_length, domain_z_length)
+    )
+
+
+def error_nodes(space_refinement):
+    """The domain: one x node in the middle, all y and z nodes."""
+    return (
+        np.array([node_index(pml_width + domain_x_length / 2, space_refinement)]),
+        np.arange(
+            node_index(pml_width, space_refinement),
+            node_index(pml_width + domain_y_length, space_refinement),
+        ),
+        np.arange(
+            node_index(pml_width, space_refinement),
+            node_index(pml_width + domain_z_length, space_refinement),
+        ),
+    )
+
+
+def node_positions(cell_size, node_indices, offset):
+    return np.meshgrid(
+        *[
+            cell_size * (indices + shift)
+            for indices, shift in zip(node_indices, offset)
+        ],
+        indexing="ij",
+    )
+
+
+speed_of_light = 299792458  # m/s
+vacuum_permeability = 4e-7 * math.pi  # H/m
+vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
+electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
+magnetic_offsets = 0.5 - electric_offsets
+
+# grid of refinement 1; refinement m divides cell_size by m and keeps the faces in place
+cell_size = 2_500  # m # same cell size in each direction x,y,z
+time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+step_count = 20  # time steps of refinement 1, the fields are compared after each
+run_time = step_count * time_step  # s
+
+# domain between the PML layers of refinement 1
+domain_x_length = 100_000  # m
+domain_y_length = 100_000  # m
+domain_z_length = 100_000  # m
+
+# PML
+pml_layer_count = 10  # node layers on every side, at every refinement
+alpha_max = 1e-8
+pml_width = (pml_layer_count - 1) * cell_size  # m, at refinement 1
+
+# current sheet along x, on all J_x nodes of one z plane, PML included
+peak_sheet_current = 1  # A/m, reached at run_time
+sheet_z = pml_width + domain_z_length / 2  # m, on J_x nodes at every refinement
+
+# uniform medium
+relative_permittivity = 1
+conductivity = (
+    2 * relative_permittivity * vacuum_permittivity / run_time
+)  # S/m, a run_time = 1
+
+# convergence studies: factors dividing cell_size and time_step
+space_refinements = (1, 2, 4)
+space_study_time_refinement = 16
+time_study_space_refinement = 2
+time_refinements = (2, 4, 8)
+reference_time_refinement = 64
+quadrature_points_reference_solution = 32
+
+
+# ---------------------------------------------------------------------------------------
+
+
+def run_refinement(space_refinement, time_refinement, save_full_fields=False):
+    refined_cell_size = cell_size / space_refinement
+    refined_time_step = time_step / time_refinement
+    refined_step_count = step_count * time_refinement
+    refined_grid_shape = grid_shape(space_refinement)
+    assert (sheet_z / refined_cell_size).is_integer(), "sheet not on J_x nodes"
+    error_region = np.ix_(range(3), *error_nodes(space_refinement))
+    E_samples, B_samples = [], []
+
+    def store_sample(sample, E, B):
+        E_samples.append(E[error_region][:, 0])
+        B_samples.append(B[error_region][:, 0])
+        if save_full_fields:
+            np.savez(
+                f"results/fields_space{space_refinement}_{sample:04d}.npz", E=E, B=B
+            )
+
+    before_magnetic_update, after_magnetic_update = time_stepping.make_sampling_hooks(
+        sample_interval=time_refinement,
+        vacuum_permeability=vacuum_permeability,
+        store_sample=store_sample,
+    )
+    add_sources = time_stepping.make_current_source_hook(
+        source_current=source_current,
+        current_positions=[
+            node_positions(
+                refined_cell_size, [np.arange(n) for n in refined_grid_shape], offset
+            )
+            for offset in electric_offsets
+        ],
+        time_step=refined_time_step,
+        cell_size=refined_cell_size,
+    )
+    tic = time.time()
+    time_stepping.run_simulation(
+        cell_size=refined_cell_size,
+        time_step=refined_time_step,
+        step_count=refined_step_count,
+        grid_shape=refined_grid_shape,
+        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
+        pml_layer_count=pml_layer_count,
+        alpha_max=alpha_max,
+        first_ex_edge_with_pml_memory=0,
+        conductivity=(conductivity,) * 3,
+        relative_permittivity=(relative_permittivity,) * 3,
+        before_magnetic_update=before_magnetic_update,
+        after_magnetic_update=after_magnetic_update,
+        add_sources=add_sources,
+    )
     np.savez(
-        config.run_file(space_refinement, time_refinement), E=E_samples, B=B_samples
+        f"results/run_space{space_refinement}_time{time_refinement}.npz",
+        E=E_samples,
+        B=B_samples,
     )
     print(
-        f"cell size {cell_size / 1e3:g} km, time step {time_step * 1e6:.3g} us: "
-        f"grid {grid_shape}, {step_count} steps, {time.time() - tic:.1f} s",
+        f"cell size {refined_cell_size / 1e3:g} km, "
+        f"time step {refined_time_step * 1e6:.3g} us: "
+        f"grid {refined_grid_shape}, {refined_step_count} steps, "
+        f"{time.time() - tic:.1f} s",
         flush=True,
     )
 
@@ -98,12 +232,12 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
 
     tic = time.time()
-    for space_refinement in config.space_refinements:
-        run_simulation(
-            space_refinement, config.space_study_time_refinement, save_full_fields=True
+    for space_refinement in space_refinements:
+        run_refinement(
+            space_refinement, space_study_time_refinement, save_full_fields=True
         )
-    for time_refinement in [*config.time_refinements, config.reference_time_refinement]:
-        run_simulation(config.time_study_space_refinement, time_refinement)
+    for time_refinement in [*time_refinements, reference_time_refinement]:
+        run_refinement(time_study_space_refinement, time_refinement)
     print("Elapsed time is %f seconds." % (time.time() - tic))
 
     fdtd.reset_gpu()
