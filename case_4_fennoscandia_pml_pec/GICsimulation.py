@@ -114,6 +114,7 @@ if __name__ == "__main__":
     time_stepping.run_simulation(
         cell_size=config.cell_size,
         time_step=config.time_step,
+        speed_of_light=config.speed_of_light,
         step_count=config.step_count,
         grid_shape=config.grid_shape,
         domain_lengths=(

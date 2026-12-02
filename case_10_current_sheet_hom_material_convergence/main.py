@@ -127,9 +127,11 @@ magnetic_offsets = 0.5 - electric_offsets
 
 # grid of refinement 1; refinement m divides cell_size by m and keeps the faces in place
 cell_size = 2_500  # m # same cell size in each direction x,y,z
-time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
-step_count = 20  # time steps of refinement 1, the fields are compared after each
-run_time = step_count * time_step  # s
+run_time = 1e-4  # s
+# time steps of refinement 1, the fields are compared after each
+time_step_max_for_stability = cell_size / (math.sqrt(3) * speed_of_light)
+step_count = math.ceil(run_time / (0.99 * time_step_max_for_stability))
+time_step = run_time / step_count  # s
 
 # domain between the PML layers of refinement 1
 domain_x_length = 100_000  # m
@@ -147,9 +149,7 @@ sheet_z = pml_width + domain_z_length / 2  # m, on J_x nodes at every refinement
 
 # uniform medium
 relative_permittivity = 1
-conductivity = (
-    2 * relative_permittivity * vacuum_permittivity / run_time
-)  # S/m, a run_time = 1
+conductivity = 2e-7  # S/m, damping rate a = conductivity / (2 eps): a run_time = 1.1
 
 # convergence studies: factors dividing cell_size and time_step
 space_refinements = (1, 2, 4)
@@ -200,6 +200,7 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
     time_stepping.run_simulation(
         cell_size=refined_cell_size,
         time_step=refined_time_step,
+        speed_of_light=speed_of_light,
         step_count=refined_step_count,
         grid_shape=refined_grid_shape,
         domain_lengths=(domain_x_length, domain_y_length, domain_z_length),

@@ -2,7 +2,6 @@ import math
 import warnings
 
 import numpy as np
-from scipy.constants import speed_of_light
 from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import Delaunay
 
@@ -42,10 +41,11 @@ def check_alpha_max(alpha_max):
         warnings.warn(f"alpha_max = {alpha_max} is outside [1e-16, 1e-1]", stacklevel=2)
 
 
-def check_time_step(time_step, cell_size, relative_permittivity):
-    """Stops unless time_step (s) is below the CFL limit sqrt(eps_min) cell_size / (sqrt(3) c0).
+def check_time_step(time_step, cell_size, relative_permittivity, speed_of_light):
+    """Stops unless time_step (s) is below the CFL limit sqrt(eps_min) cell_size / (sqrt(3) c).
 
-    eps_min is the smallest value of relative_permittivity (one number or array per axis).
+    eps_min is the smallest value of relative_permittivity (one number or array per axis);
+    c = speed_of_light (m/s).
     """
     time_step_limit = (
         math.sqrt(min(np.min(axis_values) for axis_values in relative_permittivity))

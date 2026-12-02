@@ -8,6 +8,7 @@ from utils import preprocess
 def run_simulation(
     cell_size,
     time_step,
+    speed_of_light,
     step_count,
     grid_shape,
     domain_lengths,
@@ -26,11 +27,14 @@ def run_simulation(
     after_magnetic_update sees E^n, H^{n+1/2}; add_sources adds J^{n+1/2} after the electric
     update. domain_lengths (m): x, y, z between the PML layers, checked against cell_size.
     conductivity (S/m) and relative_permittivity: one value per axis (x, y, z), each a number
-    or an array on the grid. time_step (s) is checked against the CFL limit.
+    or an array on the grid. time_step (s) is checked against the CFL limit, with
+    speed_of_light (m/s).
     """
     preprocess.check_domain_lengths(domain_lengths, cell_size)
     preprocess.check_alpha_max(alpha_max)
-    preprocess.check_time_step(time_step, cell_size, relative_permittivity)
+    preprocess.check_time_step(
+        time_step, cell_size, relative_permittivity, speed_of_light
+    )
     simulation = fdtd.create_simulation()
     fdtd.set_pml(simulation, pml_layer_count, alpha_max, first_ex_edge_with_pml_memory)
     fdtd.set_grid(simulation, cell_size, time_step, grid_shape)

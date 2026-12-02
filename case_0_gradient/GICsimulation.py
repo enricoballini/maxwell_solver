@@ -106,6 +106,7 @@ tic = time.time()
 time_stepping.run_simulation(
     cell_size=delX,
     time_step=delT,
+    speed_of_light=clight,
     step_count=timeSteps,
     grid_shape=(extend_dimX, extend_dimY, extend_dimZ),
     domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
