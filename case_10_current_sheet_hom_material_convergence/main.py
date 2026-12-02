@@ -22,7 +22,9 @@ def TypeReal(x):
 
 def create_simulation(cell_size, time_step, step_count, grid_shape):
     P = simFDTD("CreateSimulation")
-    simFDTD("SetPML", P, TypeInt([config.pml_size, 0]), TypeReal([config.alpha_max]))
+    simFDTD(
+        "SetPML", P, TypeInt([config.pml_layer_count, 0]), TypeReal([config.alpha_max])
+    )
     simFDTD(
         "SetConst",
         P,
@@ -60,7 +62,7 @@ def read_vector_field(P, grid_shape, flags):
     )
 
 
-def run_simulation(space_refinement, time_refinement):
+def run_simulation(space_refinement, time_refinement, save_full_fields=False):
     cell_size = config.cell_size / space_refinement
     time_step = config.time_step / time_refinement
     step_count = config.step_count * time_refinement
@@ -73,10 +75,6 @@ def run_simulation(space_refinement, time_refinement):
     ]
     whole_grid = TypeInt([bound for n in grid_shape for bound in (0, n - 1)])
     error_region = np.ix_(range(3), *config.error_nodes(space_refinement))
-    save_full_fields = (space_refinement, time_refinement) == (
-        config.paraview_space_refinement,
-        config.space_study_time_refinement,
-    )
 
     P = create_simulation(cell_size, time_step, step_count, grid_shape)
     E_samples, B_samples = [], []
@@ -97,7 +95,11 @@ def run_simulation(space_refinement, time_refinement):
             E_samples.append(E[error_region][:, 0])
             B_samples.append(B[error_region][:, 0])
             if save_full_fields:
-                np.savez(config.fields_file(step // time_refinement), E=E, B=B)
+                np.savez(
+                    config.fields_file(space_refinement, step // time_refinement),
+                    E=E,
+                    B=B,
+                )
         if step == step_count:
             break
         simFDTD("UpdateE_All", P)
@@ -133,7 +135,9 @@ if __name__ == "__main__":
 
     tic = time.time()
     for space_refinement in config.space_refinements:
-        run_simulation(space_refinement, config.space_study_time_refinement)
+        run_simulation(
+            space_refinement, config.space_study_time_refinement, save_full_fields=True
+        )
     for time_refinement in [*config.time_refinements, config.reference_time_refinement]:
         run_simulation(config.time_study_space_refinement, time_refinement)
     print("Elapsed time is %f seconds." % (time.time() - tic))

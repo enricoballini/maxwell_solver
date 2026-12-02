@@ -1,5 +1,5 @@
-import glob
 import os
+import shutil
 
 import config
 import matplotlib
@@ -128,30 +128,33 @@ def convergence_study():
     legend_figure.savefig("results/figures/convergence_legend.pdf")
 
 
-# ParaView files (results/paraview/) of the run saved with its full fields: E and J (V/km, A/m^2) on the primal nodes,
-# B (nT) on the dual nodes; pml = 1 in the PML. Coordinates in km: x, y = 0 where the low PML layers end, z = 0 on the sheet.
-paraview_cell_size = config.cell_size / config.paraview_space_refinement
-paraview_grid_shape = config.grid_shape(config.paraview_space_refinement)
-sheet_node = round(config.sheet_z / paraview_cell_size)
+# ParaView files (results/paraview/space<m>/) of the space-study run of every refinement m, saved with its full fields:
+# E and J (V/km, A/m^2) on the primal nodes, B (nT) on the dual nodes; pml = 1 in the PML.
+# Coordinates in km: x, y = 0 on the low faces of the domain, z = 0 on the sheet.
 
 
-def position_km(node_indices):
-    origin_node = [config.pml_size - 1, config.pml_size - 1, sheet_node]
-    return (np.asarray(node_indices) - origin_node) * paraview_cell_size / 1e3
+def position_km(node_indices, space_refinement):
+    origin = [config.pml_width, config.pml_width, config.sheet_z]
+    return (
+        np.asarray(node_indices) * config.cell_size / space_refinement - origin
+    ) / 1e3
 
 
-def pml_nodes(shape, is_dual):
+def pml_nodes(shape, is_dual, space_refinement):
     in_pml = np.ones(shape)
     in_pml[
         tuple(
-            slice(config.pml_size - 1, n - config.pml_size + (0 if is_dual else 1))
-            for n in paraview_grid_shape
+            slice(
+                config.pml_layer_count - 1,
+                n - config.pml_layer_count + (0 if is_dual else 1),
+            )
+            for n in config.grid_shape(space_refinement)
         )
     ] = 0
     return in_pml
 
 
-def write_image_data(path, origin, point_arrays):
+def write_image_data(path, origin, point_arrays, space_refinement):
     shape = next(iter(point_arrays.values())).shape[:3]
     extent = " ".join(f"0 {n - 1}" for n in shape)
     offsets = np.cumsum([0] + [8 + array.size * 4 for array in point_arrays.values()])
@@ -165,7 +168,7 @@ def write_image_data(path, origin, point_arrays):
         file.write(
             '<?xml version="1.0"?>\n'
             '<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt64">\n'
-            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(paraview_cell_size / 1e3)] * 3)}">\n'
+            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(config.cell_size / space_refinement / 1e3)] * 3)}">\n'
             f'<Piece Extent="{extent}">\n<PointData {active}="{first_name}">{data_arrays}</PointData>\n</Piece>\n</ImageData>\n'
             '<AppendedData encoding="raw">\n_'.encode()
         )
@@ -218,14 +221,19 @@ def box_edges(low_corner, high_corner):
     ]
 
 
-def grid_planes(is_dual):
+def grid_planes(is_dual, space_refinement):
     shift = 0.5 if is_dual else 0
-    node_count = [n - 1 if is_dual else n for n in paraview_grid_shape]
-    first_physical_node = config.pml_size - 1
+    grid_shape = config.grid_shape(space_refinement)
+    node_count = [n - 1 if is_dual else n for n in grid_shape]
+    first_physical_node = config.pml_layer_count - 1
     last_physical_node = [
-        n - config.pml_size - (1 if is_dual else 0) for n in paraview_grid_shape
+        n - config.pml_layer_count - (1 if is_dual else 0) for n in grid_shape
     ]
-    plane_nodes = [paraview_grid_shape[0] // 2, paraview_grid_shape[1] // 2, sheet_node]
+    plane_nodes = [
+        grid_shape[0] // 2,
+        grid_shape[1] // 2,
+        config.node_index(config.sheet_z, space_refinement),
+    ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(plane_nodes):
         for line_axis in [axis for axis in range(3) if axis != fixed_axis]:
@@ -243,59 +251,69 @@ def grid_planes(is_dual):
                     nodes[:, fixed_axis] = plane_node
                     nodes[:, other_axis] = other_node
                     nodes[:, line_axis] = np.arange(first, last + 1)
-                    polylines.append(position_km(nodes + shift))
+                    polylines.append(position_km(nodes + shift, space_refinement))
                     pml_tags.append(float(in_pml))
     return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
 
 
-def write_paraview_files():
-    for old_file in glob.glob("results/paraview/*.vt[ip]") + glob.glob(
-        "results/paraview/*.pvd"
-    ) + glob.glob("results/paraview/steps/*.vt[ip]"):
-        os.remove(old_file)
+def write_paraview_files(space_refinement):
+    folder = config.paraview_folder(space_refinement)
+    cell_size = config.cell_size / space_refinement
+    grid_shape = config.grid_shape(space_refinement)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(f"{folder}/steps")
 
     for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
-        write_polylines(f"results/paraview/{name}.vtp", *grid_planes(is_dual))
+        write_polylines(f"{folder}/{name}.vtp", *grid_planes(is_dual, space_refinement))
     for name, low_node, high_node, in_pml in [
         (
-            "physical_domain_box",
-            [config.pml_size - 1] * 3,
-            [n - config.pml_size for n in paraview_grid_shape],
+            "domain_box",
+            [config.node_index(config.pml_width, space_refinement)] * 3,
+            [
+                config.node_index(config.pml_width + length, space_refinement)
+                for length in (
+                    config.domain_x_length,
+                    config.domain_y_length,
+                    config.domain_z_length,
+                )
+            ],
             0.0,
         ),
-        ("pml_outer_box", [0] * 3, [n - 1 for n in paraview_grid_shape], 1.0),
+        ("pml_outer_box", [0] * 3, [n - 1 for n in grid_shape], 1.0),
     ]:
-        edges = box_edges(position_km(low_node), position_km(high_node))
-        write_polylines(
-            f"results/paraview/{name}.vtp", edges, {"pml": [in_pml] * len(edges)}
+        edges = box_edges(
+            position_km(low_node, space_refinement),
+            position_km(high_node, space_refinement),
         )
+        write_polylines(f"{folder}/{name}.vtp", edges, {"pml": [in_pml] * len(edges)})
 
-    primal_shape = (paraview_grid_shape[0] - 1, *paraview_grid_shape[1:])
+    primal_shape = (grid_shape[0] - 1, *grid_shape[1:])
     write_image_data(
-        "results/paraview/sigma.vti",
-        position_km([0, 0, 0]),
+        f"{folder}/sigma.vti",
+        position_km([0, 0, 0], space_refinement),
         {
             "sigma": np.full((*primal_shape, 3), config.conductivity),
-            "pml": pml_nodes(primal_shape, False),
+            "pml": pml_nodes(primal_shape, False, space_refinement),
         },
+        space_refinement,
     )
 
     current_positions = [
-        config.node_positions(
-            paraview_cell_size, [np.arange(n) for n in paraview_grid_shape], offset
-        )
+        config.node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
         for offset in config.electric_offsets
     ]
     time_steps = {"E": [], "B": [], "J": []}
     for sample in range(1, config.step_count + 1):
         t = sample * config.time_step
         print(
-            f"snapshot {sample}/{config.step_count}: t = {t * 1e3:.3f} ms", flush=True
+            f"space {space_refinement}, snapshot {sample}/{config.step_count}: "
+            f"t = {t * 1e3:.3f} ms",
+            flush=True,
         )
-        fields = np.load(config.fields_file(sample))
+        fields = np.load(config.fields_file(space_refinement, sample))
         current_density = np.array(
             [
-                config.source_current(*positions, t, paraview_cell_size)[component]
+                config.source_current(*positions, t, cell_size)[component]
                 for component, positions in enumerate(current_positions)
             ]
         )
@@ -306,17 +324,18 @@ def write_paraview_files():
         ]:
             file_name = f"steps/{name}_{sample:04d}.vti"
             write_image_data(
-                f"results/paraview/{file_name}",
-                position_km([0.5 if is_dual else 0] * 3),
+                f"{folder}/{file_name}",
+                position_km([0.5 if is_dual else 0] * 3, space_refinement),
                 {
                     name: np.moveaxis(values, 0, -1),
-                    "pml": pml_nodes(values.shape[1:], is_dual),
+                    "pml": pml_nodes(values.shape[1:], is_dual, space_refinement),
                 },
+                space_refinement,
             )
             time_steps[name].append((t, file_name))
 
     for name, steps in time_steps.items():
-        with open(f"results/paraview/{name}.pvd", "w") as collection:
+        with open(f"{folder}/{name}.pvd", "w") as collection:
             collection.write(
                 '<?xml version="1.0"?>\n<VTKFile type="Collection" version="0.1">\n<Collection>\n'
                 + "".join(
@@ -330,6 +349,6 @@ def write_paraview_files():
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results/figures", exist_ok=True)
-    os.makedirs("results/paraview/steps", exist_ok=True)
     convergence_study()
-    write_paraview_files()
+    for space_refinement in config.space_refinements:
+        write_paraview_files(space_refinement)

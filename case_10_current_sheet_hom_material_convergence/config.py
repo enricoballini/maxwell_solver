@@ -27,7 +27,7 @@ def reference_solution(x, y, z, time):
 
     # Gauss-Legendre quadrature of the tail over the delays from arrival_time to time
     quadrature_nodes, quadrature_weights = np.polynomial.legendre.leggauss(
-        quadrature_points
+        quadrature_points_reference_solution
     )
     since_arrival = np.maximum(time - arrival_time, 0)[..., None]
     delay = arrival_time[..., None] + since_arrival * (quadrature_nodes + 1) / 2
@@ -75,19 +75,30 @@ def reference_solution(x, y, z, time):
     return electric, magnetic
 
 
+def node_index(position, space_refinement):
+    return round(position * space_refinement / cell_size)
+
+
 def grid_shape(space_refinement):
-    transverse_nodes = (interior_cells + 2 * (pml_size - 1)) * space_refinement + 1
-    # the fields do not depend on x: the fewest nodes that hold both x-layers of the PML
-    return (2 * pml_size + 1, transverse_nodes, transverse_nodes)
+    return tuple(
+        node_index(domain_length + 2 * pml_width, space_refinement) + 1
+        for domain_length in (domain_x_length, domain_y_length, domain_z_length)
+    )
 
 
 def error_nodes(space_refinement):
-    """One x node; y and z between the PML layers of refinement 1."""
-    interior = np.arange(
-        (pml_size - 1) * space_refinement,
-        (pml_size - 1 + interior_cells) * space_refinement,
+    """The domain: one x node in the middle, all y and z nodes."""
+    return (
+        np.array([node_index(pml_width + domain_x_length / 2, space_refinement)]),
+        np.arange(
+            node_index(pml_width, space_refinement),
+            node_index(pml_width + domain_y_length, space_refinement),
+        ),
+        np.arange(
+            node_index(pml_width, space_refinement),
+            node_index(pml_width + domain_z_length, space_refinement),
+        ),
     )
-    return np.array([pml_size]), interior, interior
 
 
 def node_positions(cell_size, node_indices, offset):
@@ -104,8 +115,12 @@ def run_file(space_refinement, time_refinement):
     return f"results/run_space{space_refinement}_time{time_refinement}.npz"
 
 
-def fields_file(sample):
-    return f"results/fields_{sample:04d}.npz"
+def fields_file(space_refinement, sample):
+    return f"results/fields_space{space_refinement}_{sample:04d}.npz"
+
+
+def paraview_folder(space_refinement):
+    return f"results/paraview/space{space_refinement}"
 
 
 speed_of_light = 299792458  # m/s
@@ -116,20 +131,23 @@ magnetic_offsets = 0.5 - electric_offsets
 
 # grid of refinement 1; refinement m divides cell_size by m and keeps the faces in place
 cell_size = 10_000  # m
-interior_cells = 20  # along y and z, between the PML layers
 time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
 step_count = 20  # time steps of refinement 1, the fields are compared after each
 run_time = step_count * time_step  # s
 
+# domain between the PML layers of refinement 1
+domain_x_length = 200_000  # m
+domain_y_length = 200_000  # m
+domain_z_length = 200_000  # m
+
 # PML
-pml_size = 10  # cells on every side, at every refinement
+pml_layer_count = 10  # node layers on every side, at every refinement
 alpha_max = 1e-8
+pml_width = (pml_layer_count - 1) * cell_size  # m, at refinement 1
 
 # current sheet along x, on all J_x nodes of one z plane, PML included
 peak_sheet_current = 1  # A/m, reached at run_time
-sheet_z = (
-    pml_size - 1 + interior_cells / 2
-) * cell_size  # m, on J_x nodes at every refinement
+sheet_z = pml_width + domain_z_length / 2  # m, on J_x nodes at every refinement
 
 # uniform medium
 relative_permittivity = 1
@@ -143,11 +161,8 @@ space_study_time_refinement = 16
 time_study_space_refinement = 2
 time_refinements = (2, 4, 8)
 reference_time_refinement = 64
-quadrature_points = 32  # reference solution
+quadrature_points_reference_solution = 32
 
 # solver
 center_frequency = 5.5e9  # Hz, stored by the solver but unused
 antenna_count = 0
-
-# output
-paraview_space_refinement = 2  # space-study run whose full fields are saved
