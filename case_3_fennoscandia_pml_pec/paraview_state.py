@@ -22,16 +22,16 @@ from paraview.simple import (
 )
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
-# Run with ParaView's pvbatch after GICpostprocess.py: writes results/paraview/fields.pvsm, the one file to open (File > Load State).
+# Run with ParaView's pvbatch after postprocess.py: writes results/paraview/fields.pvsm, the one file to open (File > Load State).
 # Every file of results/paraview/ is a separate source, at the last time step. E and B: outline of the volume, white arrows (direction only,
 # fixed length) at about 1000 points spread in the volume, and a horizontal slice on the first node plane with z >= 0 (E at z = 0, B at z = 5 km), log colour scale from 1% to 99% of the nonzero values.
 # Axes with ticks in km (z = 0 at the ground).
 # The grids are loaded but hidden.
-# The center of the map projection (config.py): white vertical line from the ground, labelled with its latitude and longitude.
+# The center of the map projection (main.py): white vertical line from the ground, labelled with its latitude and longitude.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
-import config  # noqa: E402
+import main  # noqa: E402
 
 folder = os.path.join(case_folder, "results", "paraview")
 view = CreateView("RenderView")
@@ -103,7 +103,7 @@ displays["projection_center"].AmbientColor = displays["projection_center"].Diffu
 center_bounds = sources["projection_center"].GetDataInformation().GetBounds()
 label = a3DText(
     registrationName="projection_center_label",
-    Text=f"{config.projection_center_latitude} N, {config.projection_center_longitude} E",
+    Text=f"{main.projection_center_latitude} N, {main.projection_center_longitude} E",
 )
 label_display = Show(label, view)
 label_display.Scale = [80, 80, 80]

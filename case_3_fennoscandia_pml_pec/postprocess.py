@@ -1,12 +1,13 @@
 import glob
 import os
 
+import main
 import numpy as np
 
-# Writes the snapshots of GICsimulation.py as ParaView files in results/paraview/; GICparaview_state.py then writes fields.pvsm, which opens them all.
+# Writes the snapshots of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # E.pvd, B.pvd: vectors on the primal and dual nodes (V/km, nT); line_current.pvd: array current (A); sigma.vti: vector (S/m) on the primal nodes;
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
-# projection_center.vtp: vertical line from the ground at the center of the map projection (config.py), the middle of the grid.
+# projection_center.vtp: vertical line from the ground at the center of the map projection (main.py), the middle of the grid.
 # The array pml is 1 in the PML (on the grids, boxes, E, B, sigma), dual is 1 on the dual grid. E, B, sigma cover the PML too if the simulation saved it. Coordinates in km, z = 0 at the ground.
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -14,14 +15,13 @@ os.makedirs("results/paraview/steps", exist_ok=True)
 for old_file in glob.glob("results/paraview/*.vt[ipm]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
     os.remove(old_file)
 
-mu0 = 4 * np.pi * 1e-7
-setup = np.load("results/setup.npz")
-cell_km = float(setup["delX"]) / 1e3
-pml_size = int(setup["pml_size"])
-surface_index = int(setup["surface_index"])
+ground_conductivity = main.create_ground_conductivity()
+cell_km = main.cell_size / 1e3
+pml_size = main.pml_size
+surface_index = ground_conductivity.shape[2]
 vector_fields = {
     "E": {"components": ["Ex", "Ey", "Ez"], "scale": 1e3, "node_offset": 0},
-    "B": {"components": ["Hx", "Hy", "Hz"], "scale": mu0 * 1e9, "node_offset": 0.5},
+    "B": {"components": ["Hx", "Hy", "Hz"], "scale": main.vacuum_permeability * 1e9, "node_offset": 0.5},
 }
 
 
@@ -116,7 +116,6 @@ def grid_planes(is_dual):
 
 files = sorted(glob.glob("results/fields_*.npz"))
 saved_shape = np.load(files[0])["Ex"].shape
-ground_conductivity = setup["ground_conductivity"]
 saved_with_pml = saved_shape[:2] == ground_conductivity.shape[:2]
 domain_shape = [n - 2 * pml_size for n in saved_shape] if saved_with_pml else list(saved_shape)
 extended_shape = [n + 2 * pml_size for n in domain_shape]
@@ -124,7 +123,7 @@ first_saved_node = 0 if saved_with_pml else pml_size
 saved_nodes = tuple(slice(first_saved_node, first_saved_node + n) for n in saved_shape)
 in_pml = np.ones(extended_shape)
 in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
-i0, i1, current_node_y, j1, k0, k1 = setup["current_indices"]
+i0, i1, current_node_y, j1, k0, k1 = main.current_indices
 
 for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
     polylines, cell_arrays = grid_planes(is_dual)
@@ -139,24 +138,19 @@ write_polylines("results/paraview/projection_center.vtp", [projection_center])
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
 
-# same construction of sigma as GICsimulation.py
-conductivity = {name: np.zeros(extended_shape) for name in ["sigma_x", "sigma_y", "sigma_z"]}
-for sigma in conductivity.values():
-    sigma[:, :, :surface_index] = ground_conductivity
-for name in ["sigma_x", "sigma_y"]:
-    conductivity[name][:, :, surface_index] = ground_conductivity[:, :, -1] / 2
+sigma_horizontal, sigma_vertical = main.create_conductivity(ground_conductivity)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,
     position_km(first_saved_node, first_saved_node, first_saved_node),
-    {"sigma": np.stack([sigma[saved_nodes] for sigma in conductivity.values()], axis=-1), "pml": in_pml[saved_nodes]},
+    {"sigma": np.stack([sigma[saved_nodes] for sigma in (sigma_horizontal, sigma_horizontal, sigma_vertical)], axis=-1), "pml": in_pml[saved_nodes]},
 )
 
 time_steps = {"E": [], "B": [], "line_current": []}
 for n, file in enumerate(files):
     fields = np.load(file)
     step = int(fields["step"])
-    t = (step + 1) * float(setup["delT"])
+    t = (step + 1) * main.time_step
     print(f"snapshot {n + 1}/{len(files)}: step {step}, t = {t:.3f} s", flush=True)
     for name, field in vector_fields.items():
         values = np.stack([fields[component] for component in field["components"]], axis=-1) * field["scale"]

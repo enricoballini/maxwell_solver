@@ -1,7 +1,7 @@
 import os
 import sys
 
-import config
+import main
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,8 +12,8 @@ from utils import preprocess
 matplotlib.use("Agg")
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 9})
 
-x_limit = config.grid_shape[0] * config.cell_size / 1e3
-y_limit = config.grid_shape[1] * config.cell_size / 1e3
+x_limit = main.grid_shape[0] * main.cell_size / 1e3
+y_limit = main.grid_shape[1] * main.cell_size / 1e3
 parallels = list(range(50, 80, 5))
 meridians = list(range(0, 60, 15))
 latitudes = np.linspace(50, 80, 301)

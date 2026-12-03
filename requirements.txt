@@ -5,7 +5,7 @@ numpy>=2.0
 matplotlib>=3.3
 # HDF5 reader for the ground model case_1_fennoscandia/data/250x280gem.h5.
 h5py>=3.0
-# Nearest-point search that puts case_4_fennoscandia_pml_pec/data/conduct.json on the grid (tested with 1.18.1).
+# Nearest-point search that puts case_3_fennoscandia_pml_pec/data/conduct.json on the grid (tested with 1.18.1).
 scipy>=1.9
 # Qt backend, so matplotlib can open plot windows also when Python has no tkinter.
 PyQt6

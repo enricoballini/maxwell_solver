@@ -14,120 +14,194 @@ from gprMax.updates.cuda_updates import CUDAUpdates
 # recursion is gprMax's (HORIPML, not CPML), and it also acts on Ey at j = 0 and Ez at k = 0, which the kernels of
 # case_4 skip.
 
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
+# problem setup and data: ---------------------------------------------------
 
-clight = 299792458
-mu0 = 4 * np.pi * 1e-7
-eps0 = 1 / clight**2 / mu0
-delX = 10e3
-delT = 0.99 * delX / (math.sqrt(3) * clight)
-timeSteps = 300000
-pml_size = 10
-Dim = [230, 260, 30]
-extend_dimX, extend_dimY, extend_dimZ = [n + 2 * pml_size for n in Dim]  # E and H array sizes
-domain_cells = (extend_dimX - 1, extend_dimY - 1, extend_dimZ - 1)
+speed_of_light = 299792458  # m/s
+vacuum_permeability = 4 * math.pi * 1e-7  # H/m
+vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 
-Amax = 100e3  # 100 kA
-t0 = 5
-FWHM = 10
-source = Amax * np.exp(-(((np.arange(timeSteps) + 0.5) * delT - t0) ** 2) / (2 * (FWHM / 4 / 2.355) ** 2))  # at t_{n+1/2}
-np.savez("results/source.npz", dt=delT, g=source)
+# grid
+cell_size = 10e3  # m
+domain_x_length = 2_300_000  # m, between the PML layers
+domain_y_length = 2_600_000  # m
+domain_z_length = 300_000  # m
+time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+step_count = 300_000
 
-with h5py.File("data/250x280gem.h5") as soil_file:
-    assert (soil_file.attrs["dx_dy_dz"] == delX).all()
-    soil_labels = soil_file["data"][:]
-# columns of the gprMax materials file: #material: eps_r sigma mu_r sigma_m ID
-ground_conductivity = np.loadtxt("data/cond_250x280_materials.txt", usecols=2, comments=None)[soil_labels]
-ground_layers = soil_labels.shape[2]
-sigma_sx = np.zeros((extend_dimX, extend_dimY, extend_dimZ))
-sigma_sx[:, :, :ground_layers] = ground_conductivity
-sigma_sy = sigma_sx.copy()
-sigma_sz = sigma_sx.copy()
-sigma_sx[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
-sigma_sy[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
-current_indices = [0, extend_dimX - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1 of the Ex edges with the current
-np.savez(
-    "results/setup.npz",
-    delX=delX,
-    delT=delT,
-    pml_size=pml_size,
-    surface_index=ground_layers,
-    current_indices=current_indices,
+# PML, graded like case_4: sigma cubic, alpha linear
+pml_size = 10  # cells on every side
+alpha_max = 1e-8
+pml_grading_order = 3
+pml_kappa_max = 1
+pml_sigma_max_factor = 0.8
+# E and H array sizes
+grid_shape = tuple(
+    round(length / cell_size) + 2 * pml_size
+    for length in (domain_x_length, domain_y_length, domain_z_length)
 )
+domain_cells = tuple(node_count - 1 for node_count in grid_shape)
 
-# One gprMax material per conductivity value, assigned edge by edge (ID arrays), so gprMax does not average it.
-conductivities, edge_material = np.unique(np.stack([sigma_sx, sigma_sy, sigma_sz]), return_inverse=True)
-assert conductivities[0] == 0  # air
-materials = {"free_space": {"model": "builtin", "builtin": "free_space"}}
-for number, conductivity in enumerate(conductivities[1:], start=1):
-    materials[f"conductivity_{number}"] = {
-        "model": "constant",
-        "base": {"relative_permittivity": 1.0, "electric_conductivity_s_per_m": float(conductivity)},
-    }
-with open("results/geometry_materials.json", "w") as database:
-    json.dump(
-        {
-            "schema": "gprMax-material-database",
-            "schema_version": 1,
-            "database": {"id": "geometry_materials", "name": "Fennoscandia ground", "version": "1"},
-            "materials": materials,
-        },
-        database,
-        indent=1,
-    )
-edge_ID = np.zeros((6, *sigma_sx.shape), dtype=np.int16)  # Ex, Ey, Ez, Hx, Hy, Hz; H in free space (material 0)
-edge_ID[:3] = edge_material.reshape(3, *sigma_sx.shape)
-with h5py.File("results/geometry.h5", "w") as geometry:
-    geometry.attrs["dx_dy_dz"] = (delX, delX, delX)
-    geometry.create_dataset("material_keys", data=list(materials), dtype=h5py.string_dtype())
-    geometry.create_dataset("ID", data=edge_ID, compression="gzip")
-    # the cell materials do not enter the update; rigid: keep ID as given
-    geometry.create_dataset("data", data=np.zeros(domain_cells, dtype=np.int16), compression="gzip")
-    geometry.create_dataset("rigidE", data=np.ones((12, *domain_cells), dtype=np.int8), compression="gzip")
-    geometry.create_dataset("rigidH", data=np.ones((6, *domain_cells), dtype=np.int8), compression="gzip")
+# line current
+current_peak = 100e3  # A
+current_peak_time = 5  # s
+current_fwhm = 10  # s
+# i0, i1, j0, j1, k0, k1 of the Ex edges with the current
+current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]
 
-scene = gprMax.Scene()
-scene.add(gprMax.Domain(p1=tuple(n * delX for n in domain_cells)))
-scene.add(gprMax.Discretisation(p1=(delX, delX, delX)))
-scene.add(gprMax.TimeStepStabilityFactor(f=0.99))  # time step delT
-scene.add(gprMax.TimeWindow(iterations=timeSteps))
-# 9 cells give the sigma and alpha of case_4 at the same nodes: there the grading goes from node 9 (zero) to node 0
-scene.add(gprMax.PMLThickness(thickness=pml_size - 1))
-scene.add(
-    gprMax.PMLCFS(
-        alphascalingprofile="linear",
-        alphascalingdirection="reverse",
-        alphamin=0,
-        alphamax=1e-8,
-        kappascalingprofile="constant",
-        kappascalingdirection="forward",
-        kappamin=1,
-        kappamax=1,
-        sigmascalingprofile="cubic",
-        sigmascalingdirection="forward",
-        sigmamin=0,
-        sigmamax=0.8 * (3 + 1) / (math.sqrt(mu0 / eps0) * delX),
+# ground
+soil_labels_file = "data/250x280gem.h5"
+soil_materials_file = "data/cond_250x280_materials.txt"
+
+# output
+progress_interval = 1000  # steps
+snapshot_interval = 10_000  # steps
+
+
+def create_ground_conductivity():
+    """Conductivity (S/m) of the ground nodes: (nodes along x, along y, ground layers)."""
+    with h5py.File(soil_labels_file) as soil_file:
+        assert (soil_file.attrs["dx_dy_dz"] == cell_size).all()
+        soil_labels = soil_file["data"][:]
+    # columns of the gprMax materials file: #material: eps_r sigma mu_r sigma_m ID
+    conductivity_by_label = np.loadtxt(soil_materials_file, usecols=2, comments=None)
+    return conductivity_by_label[soil_labels]
+
+
+def create_conductivity(ground_conductivity):
+    """sigma_horizontal (x and y edges), sigma_vertical (z edges) in S/m on the whole grid.
+
+    Zero above the ground; the horizontal edges on the surface plane get half of the top layer.
+    """
+    ground_layer_count = ground_conductivity.shape[2]
+    sigma_vertical = np.zeros(grid_shape)
+    sigma_vertical[:, :, :ground_layer_count] = ground_conductivity
+    sigma_horizontal = sigma_vertical.copy()
+    sigma_horizontal[:, :, ground_layer_count] = ground_conductivity[:, :, -1] / 2
+    return sigma_horizontal, sigma_vertical
+
+
+def create_source():
+    """Line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    return current_peak * np.exp(
+        -(((np.arange(step_count) + 0.5) * time_step - current_peak_time) ** 2)
+        / (2 * (current_fwhm / 4 / 2.355) ** 2)
     )
-)
-scene.add(gprMax.GeometryObjectsRead(p1=(0, 0, 0), geofile="results/geometry.h5", material_database="geometry_materials"))
-# gprMax samples a dipole at (n + 1/2) delT, the times of source: step n carries source[n], as in case_4
-scene.add(
-    gprMax.Waveform(
-        wave_type="user",
-        id="line_current",
-        user_values=source,
-        user_time=(np.arange(timeSteps) + 0.5) * delT,
-        fill_value="extrapolate",
+
+
+def write_geometry_files(sigma_horizontal, sigma_vertical):
+    """gprMax material database and geometry file: one material per conductivity value,
+    assigned edge by edge (ID arrays), so gprMax does not average it."""
+    conductivity_values, material_of_edge = np.unique(
+        np.stack([sigma_horizontal, sigma_horizontal, sigma_vertical]),
+        return_inverse=True,
     )
-)
-for i in range(current_indices[0], current_indices[1] + 1):
+    assert conductivity_values[0] == 0  # air
+    materials = {"free_space": {"model": "builtin", "builtin": "free_space"}}
+    for number, conductivity in enumerate(conductivity_values[1:], start=1):
+        materials[f"conductivity_{number}"] = {
+            "model": "constant",
+            "base": {
+                "relative_permittivity": 1.0,
+                "electric_conductivity_s_per_m": float(conductivity),
+            },
+        }
+    with open("results/geometry_materials.json", "w") as database:
+        json.dump(
+            {
+                "schema": "gprMax-material-database",
+                "schema_version": 1,
+                "database": {
+                    "id": "geometry_materials",
+                    "name": "Fennoscandia ground",
+                    "version": "1",
+                },
+                "materials": materials,
+            },
+            database,
+            indent=1,
+        )
+    # Ex, Ey, Ez, Hx, Hy, Hz; H in free space (material 0)
+    edge_material_ids = np.zeros((6, *grid_shape), dtype=np.int16)
+    edge_material_ids[:3] = material_of_edge.reshape(3, *grid_shape)
+    with h5py.File("results/geometry.h5", "w") as geometry:
+        geometry.attrs["dx_dy_dz"] = (cell_size, cell_size, cell_size)
+        geometry.create_dataset(
+            "material_keys", data=list(materials), dtype=h5py.string_dtype()
+        )
+        geometry.create_dataset("ID", data=edge_material_ids, compression="gzip")
+        # the cell materials do not enter the update; rigid: keep ID as given
+        geometry.create_dataset(
+            "data", data=np.zeros(domain_cells, dtype=np.int16), compression="gzip"
+        )
+        geometry.create_dataset(
+            "rigidE",
+            data=np.ones((12, *domain_cells), dtype=np.int8),
+            compression="gzip",
+        )
+        geometry.create_dataset(
+            "rigidH",
+            data=np.ones((6, *domain_cells), dtype=np.int8),
+            compression="gzip",
+        )
+
+
+def create_scene(source_current):
+    scene = gprMax.Scene()
+    scene.add(gprMax.Domain(p1=tuple(n * cell_size for n in domain_cells)))
+    scene.add(gprMax.Discretisation(p1=(cell_size, cell_size, cell_size)))
+    scene.add(gprMax.TimeStepStabilityFactor(f=0.99))  # gives time_step
+    scene.add(gprMax.TimeWindow(iterations=step_count))
+    # 9 cells give the sigma and alpha of case_4 at the same nodes: there the grading goes from node 9 (zero) to node 0
+    scene.add(gprMax.PMLThickness(thickness=pml_size - 1))
     scene.add(
-        gprMax.HertzianDipole(
-            polarisation="x",
-            p1=(i * delX, current_indices[2] * delX, current_indices[4] * delX),
-            waveform_id="line_current",
+        gprMax.PMLCFS(
+            alphascalingprofile="linear",
+            alphascalingdirection="reverse",
+            alphamin=0,
+            alphamax=alpha_max,
+            kappascalingprofile="constant",
+            kappascalingdirection="forward",
+            kappamin=1,
+            kappamax=pml_kappa_max,
+            sigmascalingprofile="cubic",
+            sigmascalingdirection="forward",
+            sigmamin=0,
+            sigmamax=pml_sigma_max_factor
+            * (pml_grading_order + 1)
+            / (math.sqrt(vacuum_permeability / vacuum_permittivity) * cell_size),
         )
     )
+    scene.add(
+        gprMax.GeometryObjectsRead(
+            p1=(0, 0, 0),
+            geofile="results/geometry.h5",
+            material_database="geometry_materials",
+        )
+    )
+    # gprMax samples a dipole at (n + 1/2) time_step, the times of source_current:
+    # step n carries source_current[n], as in case_4
+    scene.add(
+        gprMax.Waveform(
+            wave_type="user",
+            id="line_current",
+            user_values=source_current,
+            user_time=(np.arange(step_count) + 0.5) * time_step,
+            fill_value="extrapolate",
+        )
+    )
+    for i in range(current_indices[0], current_indices[1] + 1):
+        scene.add(
+            gprMax.HertzianDipole(
+                polarisation="x",
+                p1=(
+                    i * cell_size,
+                    current_indices[2] * cell_size,
+                    current_indices[4] * cell_size,
+                ),
+                waveform_id="line_current",
+            )
+        )
+    return scene
 
 
 def save_fields_and_print_progress(updates, iteration):
@@ -137,19 +211,39 @@ def save_fields_and_print_progress(updates, iteration):
         start_time = time.time()
         return
     step = iteration - 1
-    if step % 1000 == 0:
-        print(f"step {step}/{timeSteps}, elapsed {time.time() - start_time:.1f} s", flush=True)
-    if step % 10000 == 0:
+    if step % progress_interval == 0:
+        print(
+            f"step {step}/{step_count}, elapsed {time.time() - start_time:.1f} s",
+            flush=True,
+        )
+    if step % snapshot_interval == 0:
         np.savez(
             f"results/fields_{step:06d}.npz",
             step=step,
-            **{name: getattr(updates.grid, f"{name}_dev").get() for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]},
+            **{
+                name: getattr(updates.grid, f"{name}_dev").get()
+                for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
+            },
         )
 
 
-CUDAUpdates.store_snapshots = save_fields_and_print_progress  # gprMax has no per-step callback
+if __name__ == "__main__":
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs("results", exist_ok=True)
 
-gprMax.run(scenes=[scene], outputfile="results/gprmax", gpu=[0], hide_progress_bars=True)
+    source_current = create_source()
+    np.savez("results/source.npz", dt=time_step, g=source_current)
+    sigma_horizontal, sigma_vertical = create_conductivity(create_ground_conductivity())
+    write_geometry_files(sigma_horizontal, sigma_vertical)
 
-print("Elapsed time is %f seconds." % (time.time() - start_time))
-print("Done!")
+    # gprMax has no per-step callback
+    CUDAUpdates.store_snapshots = save_fields_and_print_progress
+    gprMax.run(
+        scenes=[create_scene(source_current)],
+        outputfile="results/gprmax",
+        gpu=[0],
+        hide_progress_bars=True,
+    )
+
+    print("Elapsed time is %f seconds." % (time.time() - start_time))
+    print("Done!")

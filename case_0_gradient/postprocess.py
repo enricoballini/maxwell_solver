@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
 
-# Plots the data that GICsimulation.py saves in results/ as PDFs in results/figures/,
+# Plots the data that main.py saves in results/ as PDFs in results/figures/,
 # and joins the frames into the animation results/figures/Ex_Ey.gif.
 # Run it where there is matplotlib (e.g. the laptop), after copying results/ from the cluster.
 
