@@ -1,3 +1,4 @@
+import functools
 import math
 import os
 import sys
@@ -8,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping  # noqa: E402
+from utils import snapshots  # noqa: E402
 
 # problem setup and data: ---------------------------------------------------
 
@@ -46,13 +48,14 @@ current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0
 # ground
 soil_labels_file = "data/250x280gem.h5"
 soil_materials_file = "data/cond_250x280_materials.txt"
+air_conductivity = 0.0  # S/m
 
 # output
 progress_interval = 1000  # steps
 snapshot_interval = 10_000  # steps
 
 
-def create_ground_conductivity():
+def create_ground_conductivity(soil_labels_file, soil_materials_file, cell_size):
     """Conductivity (S/m) of the ground nodes: (nodes along x, along y, ground layers)."""
     with h5py.File(soil_labels_file) as soil_file:
         assert (soil_file.attrs["dx_dy_dz"] == cell_size).all()
@@ -62,35 +65,33 @@ def create_ground_conductivity():
     return conductivity_by_label[soil_labels]
 
 
-def create_conductivity(ground_conductivity):
-    """sigma_horizontal (x and y edges), sigma_vertical (z edges) in S/m on the whole grid.
+def create_conductivity(ground_conductivity, grid_shape, air_conductivity):
+    """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
-    Zero above the ground; the horizontal edges on the surface plane get half of the top layer.
+    Shape (3, nodes along x, nodes along y, nodes along z). Air above the ground; the x
+    and y edges on the surface plane lie between the top layer and the air and get their
+    mean. The ground covers the whole grid along x and y, PML included.
     """
     ground_layer_count = ground_conductivity.shape[2]
-    sigma_vertical = np.zeros(grid_shape)
-    sigma_vertical[:, :, :ground_layer_count] = ground_conductivity
-    sigma_horizontal = sigma_vertical.copy()
-    sigma_horizontal[:, :, ground_layer_count] = ground_conductivity[:, :, -1] / 2
-    return sigma_horizontal, sigma_vertical
+    air_layer_count = grid_shape[2] - ground_layer_count
+
+    air_layers = np.full((*grid_shape[:2], air_layer_count), air_conductivity)
+    grid_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
+    conductivity = np.stack([grid_layers] * 3)
+    x_edges, y_edges = conductivity[:2]
+    surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
+    x_edges[:, :, ground_layer_count] = surface_conductivity
+    y_edges[:, :, ground_layer_count] = surface_conductivity
+    return conductivity
 
 
-def create_source():
-    """Line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
+    """Gaussian line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
+    standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
+    current_times = np.arange(step_count) * time_step + time_step / 2  # s
     return current_peak * np.exp(
-        -((np.arange(step_count) * time_step + time_step / 2 - current_peak_time) ** 2)
-        / (2 * (current_fwhm / 4 / 2.355) ** 2)
-    )
-
-
-def save_fields(simulation, iteration):
-    np.savez(
-        f"results/fields_{iteration:06d}.npz",
-        step=iteration,
-        **{
-            name: fdtd.read_field(simulation, name)
-            for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
-        },
+        -((current_times - current_peak_time) ** 2) / (2 * standard_deviation**2)
     )
 
 
@@ -100,9 +101,16 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     # no plots here (the cluster has no graphics): postprocess.py turns the data into ParaView files
 
-    source_current = create_source()
+    source_current = create_source(
+        step_count, time_step, current_peak, current_peak_time, current_fwhm
+    )
     np.savez("results/source.npz", dt=time_step, g=source_current)
-    sigma_horizontal, sigma_vertical = create_conductivity(create_ground_conductivity())
+    ground_conductivity = create_ground_conductivity(
+        soil_labels_file, soil_materials_file, cell_size
+    )
+    conductivity = create_conductivity(
+        ground_conductivity, grid_shape, air_conductivity
+    )
 
     tic = time.time()
     time_stepping.run_simulation(
@@ -120,13 +128,15 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        conductivity=(sigma_horizontal, sigma_horizontal, sigma_vertical),
+        conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
         before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
             progress_interval=progress_interval,
             snapshot_interval=snapshot_interval,
-            save_snapshot=save_fields,
+            save_snapshot=functools.partial(
+                snapshots.save_fields, output_folder="results"
+            ),
         ),
         after_magnetic_update=time_stepping.do_nothing,
         add_sources=time_stepping.make_box_current_hook(

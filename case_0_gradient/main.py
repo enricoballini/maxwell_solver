@@ -1,3 +1,4 @@
+import functools
 import math
 import os
 import sys
@@ -7,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping  # noqa: E402
+from utils import snapshots  # noqa: E402
 
 # problem setup and data: ---------------------------------------------------
 
@@ -51,49 +53,63 @@ right_conductivity = 0.001  # S/m
 gradient_first_node = 108
 gradient_end_node = 135
 gradient_factor = 1.1
+air_conductivity = 0.0  # S/m
 
 # output
 progress_interval = 1000  # steps
 snapshot_interval = 1000  # steps
 
 
-def create_conductivity():
-    """sigma_horizontal (x and y edges), sigma_vertical (z edges) in S/m on the whole grid.
+def create_ground_conductivity(
+    grid_shape,
+    ground_layer_count,
+    left_conductivity,
+    right_conductivity,
+    gradient_first_node,
+    gradient_end_node,
+    gradient_factor,
+):
+    """Conductivity (S/m) of the ground layers.
 
-    Zero above the ground; the horizontal edges on the surface plane get half of the top layer.
+    Shape (nodes along x, nodes along y, layers).
     """
-    ground_layers = slice(0, ground_layer_count)
-    left_nodes = slice(0, gradient_first_node)
-    right_nodes = slice(gradient_end_node, None)
-    sigma_vertical = np.zeros(grid_shape)
-    sigma_vertical[left_nodes, :, ground_layers] = left_conductivity
-    sigma_vertical[right_nodes, :, ground_layers] = right_conductivity
-    sigma_horizontal = sigma_vertical.copy()
-    sigma_horizontal[left_nodes, :, ground_layer_count] = left_conductivity / 2
-    sigma_horizontal[right_nodes, :, ground_layer_count] = right_conductivity / 2
+    ground_conductivity = np.zeros((*grid_shape[:2], ground_layer_count))
+    ground_conductivity[:gradient_first_node] = left_conductivity
+    ground_conductivity[gradient_end_node:] = right_conductivity
     factor = gradient_factor
     for node in range(gradient_first_node, gradient_end_node):
-        sigma_vertical[node, :, ground_layers] = left_conductivity / factor
-        sigma_horizontal[node, :, ground_layers] = left_conductivity / factor
-        sigma_horizontal[node, :, ground_layer_count] = left_conductivity / factor / 2
+        ground_conductivity[node] = left_conductivity / factor
         factor = factor * gradient_factor
-    return sigma_horizontal, sigma_vertical
+    return ground_conductivity
 
 
-def create_source():
-    """Line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+def create_conductivity(ground_conductivity, grid_shape, air_conductivity):
+    """Conductivity (S/m) of the x, y and z edges on the whole grid.
+
+    Shape (3, nodes along x, nodes along y, nodes along z). Air above the ground; the x
+    and y edges on the surface plane lie between the top layer and the air and get their
+    mean. The ground covers the whole grid along x and y, PML included.
+    """
+    ground_layer_count = ground_conductivity.shape[2]
+    air_layer_count = grid_shape[2] - ground_layer_count
+
+    air_layers = np.full((*grid_shape[:2], air_layer_count), air_conductivity)
+    grid_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
+    conductivity = np.stack([grid_layers] * 3)
+    x_edges, y_edges = conductivity[:2]
+    surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
+    x_edges[:, :, ground_layer_count] = surface_conductivity
+    y_edges[:, :, ground_layer_count] = surface_conductivity
+    return conductivity
+
+
+def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
+    """Gaussian line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
+    standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
+    current_times = np.arange(step_count) * time_step + time_step / 2  # s
     return current_peak * np.exp(
-        -((np.arange(step_count) * time_step + time_step / 2 - current_peak_time) ** 2)
-        / (2 * (current_fwhm / 4 / 2.355) ** 2)
-    )
-
-
-def save_fields(simulation, iteration):
-    np.savez(
-        f"results/fields_{iteration:06d}.npz",
-        step=iteration,
-        Ex=fdtd.read_field(simulation, "Ex")[:, :, ground_layer_count],
-        Ey=fdtd.read_field(simulation, "Ey")[:, :, ground_layer_count],
+        -((current_times - current_peak_time) ** 2) / (2 * standard_deviation**2)
     )
 
 
@@ -103,9 +119,22 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     # no plots here (the cluster has no graphics): postprocess.py plots the data
 
-    source_current = create_source()
+    source_current = create_source(
+        step_count, time_step, current_peak, current_peak_time, current_fwhm
+    )
     np.savez("results/source.npz", dt=time_step, g=source_current)
-    sigma_horizontal, sigma_vertical = create_conductivity()
+    ground_conductivity = create_ground_conductivity(
+        grid_shape,
+        ground_layer_count,
+        left_conductivity,
+        right_conductivity,
+        gradient_first_node,
+        gradient_end_node,
+        gradient_factor,
+    )
+    conductivity = create_conductivity(
+        ground_conductivity, grid_shape, air_conductivity
+    )
 
     tic = time.time()
     time_stepping.run_simulation(
@@ -123,13 +152,17 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        conductivity=(sigma_horizontal, sigma_horizontal, sigma_vertical),
+        conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
         before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
             progress_interval=progress_interval,
             snapshot_interval=snapshot_interval,
-            save_snapshot=save_fields,
+            save_snapshot=functools.partial(
+                snapshots.save_surface_fields,
+                output_folder="results",
+                surface_index=ground_layer_count,
+            ),
         ),
         after_magnetic_update=time_stepping.do_nothing,
         add_sources=time_stepping.make_box_current_hook(

@@ -14,7 +14,7 @@ os.makedirs("results/paraview/steps", exist_ok=True)
 for old_file in glob.glob("results/paraview/*.vt[ipm]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
     os.remove(old_file)
 
-ground_conductivity = main.create_ground_conductivity()
+ground_conductivity = main.create_ground_conductivity(main.soil_labels_file, main.soil_materials_file, main.cell_size)
 cell_km = main.cell_size / 1e3
 pml_size = main.pml_size
 surface_index = ground_conductivity.shape[2]
@@ -135,12 +135,12 @@ write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"p
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
 
-sigma_horizontal, sigma_vertical = main.create_conductivity(ground_conductivity)
+conductivity = main.create_conductivity(ground_conductivity, main.grid_shape, main.air_conductivity)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,
     position_km(first_saved_node, first_saved_node, first_saved_node),
-    {"sigma": np.stack([sigma[saved_nodes] for sigma in (sigma_horizontal, sigma_horizontal, sigma_vertical)], axis=-1), "pml": in_pml[saved_nodes]},
+    {"sigma": np.moveaxis(conductivity, 0, -1)[saved_nodes], "pml": in_pml[saved_nodes]},
 )
 
 time_steps = {"E": [], "B": [], "line_current": []}
