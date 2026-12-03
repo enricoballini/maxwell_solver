@@ -10,11 +10,13 @@ from paraview.simple import (
     Contour,
     CreateLayout,
     CreateView,
+    Delete,
     ExtractSubset,
     ExtractSurface,
     GetAnimationScene,
     GetColorTransferFunction,
     GetScalarBar,
+    GetViews,
     Glyph,
     Hide,
     OpenDataFile,
@@ -34,8 +36,9 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # Axes with ticks in km (z = 0 at the ground).
 # The grids are loaded but hidden.
 # The center of the map projection (main.py): white vertical line from the ground, labelled with its latitude and longitude.
-# Second tab "Conductivity padding": the ground layers with the PML, the south-west quarter (x and y below the projection center) cut away to show the inside, coloured by sigma
-# (x and y edges, log scale in 10 bins, vertical axis stretched). The black lines mark where the PML starts, the padding is what lies outside them. The air (sigma = 0) is not drawn.
+# Second tab "Conductivity padding": the ground with the PML, from the bottom of the grid up to the surface plane (z = 0), the south-west quarter (x and y below the projection center)
+# cut away to show the inside, coloured by sigma (x and y edges, log scale in 10 bins, vertical axis stretched). The x and y edges on the surface plane have the mean of the top layer and the air.
+# The black lines mark where the PML starts, the padding is what lies outside them. The air (sigma = 0) is not drawn.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
@@ -145,7 +148,7 @@ first_x, last_x, first_y, last_y, first_z, _ = sigma_data.GetExtent()
 spacing = sigma_data.GetSpacing()
 surface_index = round(-sigma_data.GetOrigin()[2] / spacing[2])
 ground = ExtractSubset(registrationName="sigma_ground", Input=sources["sigma"])
-ground.VOI = [first_x, last_x, first_y, last_y, first_z, surface_index - 1]
+ground.VOI = [first_x, last_x, first_y, last_y, first_z, surface_index]
 ground.UpdatePipeline()
 ground_bounds = ground.GetDataInformation().GetBounds()
 
@@ -198,7 +201,7 @@ padding_view.AxesGrid.DataScale = [1, 1, vertical_stretch]
 
 legend = Text(
     registrationName="padding_legend",
-    Text=f"black line, white box: physical domain\nyellow box: outer edge of the PML\nvertical axis stretched {vertical_stretch} times",
+    Text=f"black line, white box: physical domain\nyellow box: outer edge of the PML\ntop face (z = 0): mean of the top layer and the air\nvertical axis stretched {vertical_stretch} times",
 )
 legend_display = Show(legend, padding_view)
 legend_display.WindowLocation = "Upper Left Corner"
@@ -214,3 +217,7 @@ Render(padding_view)
 
 SetActiveView(view)
 SaveState(os.path.join(folder, "fields.pvsm"))
+
+# deleting the views releases their textures, otherwise VTK warns about leaked textures at exit
+for each_view in list(GetViews()):
+    Delete(each_view)
