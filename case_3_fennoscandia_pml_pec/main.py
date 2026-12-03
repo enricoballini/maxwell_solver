@@ -1,3 +1,4 @@
+import functools
 import json
 import math
 import os
@@ -9,7 +10,7 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping  # noqa: E402
-from utils import preprocess  # noqa: E402
+from utils import preprocess, snapshots  # noqa: E402
 
 # problem setup and data: ---------------------------------------------------
 
@@ -33,10 +34,11 @@ pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-grid_shape = tuple(
-    round(length / cell_size) + 2 * pml_size
+domain_shape = tuple(
+    round(length / cell_size)
     for length in (domain_x_length, domain_y_length, domain_z_length)
 )
+grid_shape = tuple(cell_count + 2 * pml_size for cell_count in domain_shape)
 
 # line current
 current_peak = 100e3  # A
@@ -47,6 +49,7 @@ current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0
 
 # ground
 conductivity_file = "data/conduct.json"
+air_conductivity = 0.0  # S/m
 earth_radius = 6_371_008.8  # m
 projection_center_latitude = 63.83  # degrees, Umeå
 projection_center_longitude = 20.26  # degrees, Umeå
@@ -57,34 +60,45 @@ progress_interval = 1000  # steps
 snapshot_interval = 10_000  # steps
 
 
-def nearest_data_point_indices(data_points, cell_size, grid_shape):
+def nearest_data_point_indices(data_points, cell_size, node_shape):
     """Copied from J. Vaverka's script, k-d tree instead of its loop:
     /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
     """
-    grid_nodes = cell_size * np.moveaxis(np.indices(grid_shape), 0, -1)
+    grid_nodes = cell_size * np.moveaxis(np.indices(node_shape), 0, -1)
     return cKDTree(data_points).query(grid_nodes)[1]
 
 
-def create_ground_conductivity():
-    """Conductivity (S/m) of the ground nodes: (nodes along x, along y, ground layers)."""
+def create_ground_conductivity(
+    conductivity_file,
+    domain_shape,
+    cell_size,
+    projection_center_latitude,
+    projection_center_longitude,
+    projection_scale_factor,
+    earth_radius,
+):
+    """Conductivity (S/m) of the ground in the physical domain.
+
+    Shape (nodes along x, nodes along y, layers), the bottom layer first.
+    """
     # Electrical conductivity models, provided by LTU - Luleå University of Technology - SE, https://creativecommons.org/licenses/by-nc/4.0/.
     # Accessed on 30-11-2026 through the EPOS Platform (https://www.epos-eu.org/dataportal)
     with open(conductivity_file) as file:
         ground_model = json.load(file)["Model"]
 
+    data_point_positions = preprocess.stereographic_projection(
+        np.array(ground_model["Latitude"]),
+        np.array(ground_model["Longitude"]),
+        projection_center_latitude,
+        projection_center_longitude,
+        projection_scale_factor,
+        earth_radius,
+    )  # m, the projection center is at (0, 0)
+    domain_center = cell_size * np.array(domain_shape[:2]) / 2  # m
     nearest_data_point = nearest_data_point_indices(
-        preprocess.stereographic_projection(
-            np.array(ground_model["Latitude"]),
-            np.array(ground_model["Longitude"]),
-            projection_center_latitude,
-            projection_center_longitude,
-            projection_scale_factor,
-            earth_radius,
-        )
-        + cell_size * np.array(grid_shape[:2]) / 2,
-        cell_size,
-        grid_shape[:2],
+        data_point_positions + domain_center, cell_size, domain_shape[:2]
     )
+
     # conductance (S) of the six 10 km layers, bottom to top
     layer_conductance = np.array(
         [ground_model[f"Crust{top:02d}_{top + 10}km"] for top in range(50, -1, -10)]
@@ -92,42 +106,41 @@ def create_ground_conductivity():
     # water and sediments lie within the top 10 km
     layer_conductance[-1] += np.add(ground_model["Water"], ground_model["Sediments"])
     assert cell_size == 10e3  # one cell per layer
-    ground_conductivity = np.moveaxis(
-        layer_conductance[:, nearest_data_point] / cell_size, 0, -1
-    )
-    # the bottom PML repeats the 50-60 km layer
-    return np.pad(ground_conductivity, ((0, 0), (0, 0), (pml_size, 0)), mode="edge")
+    return np.moveaxis(layer_conductance[:, nearest_data_point] / cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity):
-    """sigma_horizontal (x and y edges), sigma_vertical (z edges) in S/m on the whole grid.
+def create_conductivity(ground_conductivity, domain_shape, air_conductivity, pml_size):
+    """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
-    Zero above the ground; the horizontal edges on the surface plane get half of the top layer.
+    Shape (3, nodes along x, nodes along y, nodes along z). Air above the ground; the x
+    and y edges on the surface plane lie between the top layer and the air and get their
+    mean. The PML repeats the values on the boundary of the physical domain, orthogonal
+    to the boundary.
     """
     ground_layer_count = ground_conductivity.shape[2]
-    sigma_vertical = np.zeros(grid_shape)
-    sigma_vertical[:, :, :ground_layer_count] = ground_conductivity
-    sigma_horizontal = sigma_vertical.copy()
-    sigma_horizontal[:, :, ground_layer_count] = ground_conductivity[:, :, -1] / 2
-    return sigma_horizontal, sigma_vertical
+    air_layer_count = domain_shape[2] - ground_layer_count
+
+    # physical domain: the air on top of the ground, the same for the x, y and z edges
+    air_layers = np.full((*domain_shape[:2], air_layer_count), air_conductivity)
+    domain_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
+    domain_conductivity = np.stack([domain_layers] * 3)
+    x_edges, y_edges = domain_conductivity[:2]
+    surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
+    x_edges[:, :, ground_layer_count] = surface_conductivity
+    y_edges[:, :, ground_layer_count] = surface_conductivity
+
+    # PML on all six faces of the physical domain, the first axis is not padded
+    padding = [(0, 0)] + [(pml_size, pml_size)] * 3
+    return np.pad(domain_conductivity, padding, mode="edge")
 
 
-def create_source():
-    """Line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
+    """Gaussian line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
+    standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
+    current_times = (np.arange(step_count) + 0.5) * time_step  # s
     return current_peak * np.exp(
-        -(((np.arange(step_count) + 0.5) * time_step - current_peak_time) ** 2)
-        / (2 * (current_fwhm / 4 / 2.355) ** 2)
-    )
-
-
-def save_fields(simulation, iteration):
-    np.savez(
-        f"results/fields_{iteration:06d}.npz",
-        step=iteration,
-        **{
-            name: fdtd.read_field(simulation, name)
-            for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
-        },
+        -((current_times - current_peak_time) ** 2) / (2 * standard_deviation**2)
     )
 
 
@@ -136,9 +149,22 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
-    source_current = create_source()
+    source_current = create_source(
+        step_count, time_step, current_peak, current_peak_time, current_fwhm
+    )
     np.savez("results/source.npz", dt=time_step, g=source_current)
-    sigma_horizontal, sigma_vertical = create_conductivity(create_ground_conductivity())
+    ground_conductivity = create_ground_conductivity(
+        conductivity_file,
+        domain_shape,
+        cell_size,
+        projection_center_latitude,
+        projection_center_longitude,
+        projection_scale_factor,
+        earth_radius,
+    )
+    conductivity = create_conductivity(
+        ground_conductivity, domain_shape, air_conductivity, pml_size
+    )
 
     tic = time.time()
     time_stepping.run_simulation(
@@ -156,13 +182,15 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        conductivity=(sigma_horizontal, sigma_horizontal, sigma_vertical),
+        conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
         before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
             progress_interval=progress_interval,
             snapshot_interval=snapshot_interval,
-            save_snapshot=save_fields,
+            save_snapshot=functools.partial(
+                snapshots.save_fields, output_folder="results"
+            ),
         ),
         after_magnetic_update=time_stepping.do_nothing,
         add_sources=time_stepping.make_box_current_hook(

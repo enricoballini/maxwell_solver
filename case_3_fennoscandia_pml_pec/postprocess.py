@@ -15,10 +15,18 @@ os.makedirs("results/paraview/steps", exist_ok=True)
 for old_file in glob.glob("results/paraview/*.vt[ipm]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
     os.remove(old_file)
 
-ground_conductivity = main.create_ground_conductivity()
+ground_conductivity = main.create_ground_conductivity(
+    main.conductivity_file,
+    main.domain_shape,
+    main.cell_size,
+    main.projection_center_latitude,
+    main.projection_center_longitude,
+    main.projection_scale_factor,
+    main.earth_radius,
+)
 cell_km = main.cell_size / 1e3
 pml_size = main.pml_size
-surface_index = ground_conductivity.shape[2]
+surface_index = pml_size + ground_conductivity.shape[2]
 vector_fields = {
     "E": {"components": ["Ex", "Ey", "Ez"], "scale": 1e3, "node_offset": 0},
     "B": {"components": ["Hx", "Hy", "Hz"], "scale": main.vacuum_permeability * 1e9, "node_offset": 0.5},
@@ -116,7 +124,7 @@ def grid_planes(is_dual):
 
 files = sorted(glob.glob("results/fields_*.npz"))
 saved_shape = np.load(files[0])["Ex"].shape
-saved_with_pml = saved_shape[:2] == ground_conductivity.shape[:2]
+saved_with_pml = saved_shape[:2] == main.grid_shape[:2]
 domain_shape = [n - 2 * pml_size for n in saved_shape] if saved_with_pml else list(saved_shape)
 extended_shape = [n + 2 * pml_size for n in domain_shape]
 first_saved_node = 0 if saved_with_pml else pml_size
@@ -138,12 +146,12 @@ write_polylines("results/paraview/projection_center.vtp", [projection_center])
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
 
-sigma_horizontal, sigma_vertical = main.create_conductivity(ground_conductivity)
+conductivity = main.create_conductivity(ground_conductivity, main.domain_shape, main.air_conductivity, pml_size)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,
     position_km(first_saved_node, first_saved_node, first_saved_node),
-    {"sigma": np.stack([sigma[saved_nodes] for sigma in (sigma_horizontal, sigma_horizontal, sigma_vertical)], axis=-1), "pml": in_pml[saved_nodes]},
+    {"sigma": np.moveaxis(conductivity, 0, -1)[saved_nodes], "pml": in_pml[saved_nodes]},
 )
 
 time_steps = {"E": [], "B": [], "line_current": []}
