@@ -119,7 +119,38 @@ def node_positions(cell_size, node_indices, offset):
     )
 
 
-speed_of_light = 1e6  # 299_792_458  # m/s
+def exact_samples(space_refinement):
+    refined_cell_size = cell_size / space_refinement
+    error_node_indices = error_nodes(space_refinement)
+    for sample in range(1, step_count + 1):
+        yield np.array(
+            [
+                [
+                    reference_solution(
+                        *node_positions(refined_cell_size, error_node_indices, offset),
+                        sample * time_step,
+                    )[field][component, 0]
+                    for component, offset in enumerate(offsets)
+                ]
+                for field, offsets in enumerate([electric_offsets, magnetic_offsets])
+            ]
+        )
+
+
+def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
+    difference_maximum, reference_maximum = np.zeros(2), np.zeros(2)
+    for samples, reference in zip(samples_in_time, references_in_time, strict=True):
+        difference_maximum = np.maximum(
+            difference_maximum,
+            np.linalg.norm(samples - reference, axis=1).max(axis=(1, 2)),
+        )
+        reference_maximum = np.maximum(
+            reference_maximum, np.linalg.norm(reference, axis=1).max(axis=(1, 2))
+        )
+    return difference_maximum / reference_maximum
+
+
+speed_of_light = 299_792_458  # m/s
 vacuum_permeability = 4e-7 * math.pi  # H/m
 vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
 electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
@@ -154,14 +185,19 @@ sheet_z = pml_width + domain_z_length / 2  # m, on J_x nodes at every refinement
 
 # uniform medium
 relative_permittivity = 1
-conductivity = 2e-7  # S/m, damping rate a = conductivity / (2 eps): a run_time = 1.1
+conductivity = 2e-7  # S/m
 
 # convergence studies: factors dividing cell_size and time_step
-space_study_time_refinement = 4
+# space study: errors against the exact solution
+space_study_time_refinement = 16
 space_refinements = (1, 2, 4)
 
-time_study_space_refinement = 8
-time_refinements = (2, 4, 8)
+# time study: errors against the numerical solution with time_step divided by
+# numerical_reference_time_refinement on the same grid, not the exact solution:
+# the space error is the same in both and cancels, only the time error remains
+time_study_space_refinement = 1
+time_refinements = (1, 2, 4)
+numerical_reference_time_refinement = 64
 
 quadrature_points_reference_solution = 32
 
@@ -236,6 +272,7 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
         f"{time.time() - tic:.3e} s",
         flush=True,
     )
+    return np.stack([E_samples, B_samples], axis=1)
 
 
 if __name__ == "__main__":
@@ -245,11 +282,31 @@ if __name__ == "__main__":
 
     tic = time.time()
     for space_refinement in space_refinements:
-        run_refinement(
-            space_refinement, space_study_time_refinement, save_full_fields=True
+        errors = relative_errors(
+            run_refinement(
+                space_refinement, space_study_time_refinement, save_full_fields=True
+            ),
+            exact_samples(space_refinement),
         )
+        print(
+            "    against the exact solution: "
+            f"E error {errors[0]:.3e}, B error {errors[1]:.3e}",
+            flush=True,
+        )
+    numerical_reference = run_refinement(
+        time_study_space_refinement, numerical_reference_time_refinement
+    )
     for time_refinement in time_refinements:
-        run_refinement(time_study_space_refinement, time_refinement)
+        errors = relative_errors(
+            run_refinement(time_study_space_refinement, time_refinement),
+            numerical_reference,
+        )
+        print(
+            "    against the numerical solution with time step / "
+            f"{numerical_reference_time_refinement}: "
+            f"E error {errors[0]:.3e}, B error {errors[1]:.3e}",
+            flush=True,
+        )
     print("Elapsed time is %e seconds." % (time.time() - tic))
 
     fdtd.reset_gpu()

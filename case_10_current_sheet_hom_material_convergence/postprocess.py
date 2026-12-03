@@ -15,56 +15,26 @@ def load_samples(space_refinement, time_refinement):
     return np.stack([run["E"], run["B"]], axis=1)  # (sample, E or B, component, y, z)
 
 
-def exact_samples(space_refinement):
-    cell_size = main.cell_size / space_refinement
-    error_nodes = main.error_nodes(space_refinement)
-    for sample in range(1, main.step_count + 1):
-        yield np.array(
-            [
-                [
-                    main.reference_solution(
-                        *main.node_positions(cell_size, error_nodes, offset),
-                        sample * main.time_step,
-                    )[field][component, 0]
-                    for component, offset in enumerate(offsets)
-                ]
-                for field, offsets in enumerate(
-                    [main.electric_offsets, main.magnetic_offsets]
-                )
-            ]
-        )
-
-
-def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
-    difference_maximum, reference_maximum = np.zeros(2), np.zeros(2)
-    for samples, reference in zip(samples_in_time, references_in_time, strict=True):
-        difference_maximum = np.maximum(
-            difference_maximum,
-            np.linalg.norm(samples - reference, axis=1).max(axis=(1, 2)),
-        )
-        reference_maximum = np.maximum(
-            reference_maximum, np.linalg.norm(reference, axis=1).max(axis=(1, 2))
-        )
-    return difference_maximum / reference_maximum
-
-
 def convergence_study():
     space_refinements = np.array(main.space_refinements)
     time_refinements = np.array(main.time_refinements)
     space_errors = np.array(
         [
-            relative_errors(
+            main.relative_errors(
                 load_samples(refinement, main.space_study_time_refinement),
-                exact_samples(refinement),
+                main.exact_samples(refinement),
             )
             for refinement in space_refinements
         ]
     ).T
+    numerical_reference = load_samples(
+        main.time_study_space_refinement, main.numerical_reference_time_refinement
+    )
     time_errors = np.array(
         [
-            relative_errors(
+            main.relative_errors(
                 load_samples(main.time_study_space_refinement, refinement),
-                exact_samples(main.time_study_space_refinement),
+                numerical_reference,
             )
             for refinement in time_refinements
         ]
@@ -74,11 +44,16 @@ def convergence_study():
     fixed_time_step = main.time_step / main.space_study_time_refinement * 1e6
     fixed_cell_size = main.cell_size / main.time_study_space_refinement / 1e3
 
+    print("space study, errors against the exact solution:")
     for cell_size, error in zip(cell_sizes, space_errors.T):
         print(
             f"cell size {cell_size:g} km, time step {fixed_time_step:.3g} us:"
             f" E error {error[0]:.2e}, B error {error[1]:.2e}"
         )
+    print(
+        "time study, errors against the numerical solution with time step / "
+        f"{main.numerical_reference_time_refinement}:"
+    )
     for time_step, error in zip(time_steps, time_errors.T):
         print(
             f"cell size {fixed_cell_size:g} km, time step {time_step:.3g} us:"
