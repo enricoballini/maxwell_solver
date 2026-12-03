@@ -5,9 +5,13 @@ import numpy as np
 from paraview import servermanager
 from paraview.simple import (
     AssignViewToLayout,
+    Clip,
     ColorBy,
+    Contour,
     CreateLayout,
     CreateView,
+    ExtractSubset,
+    ExtractSurface,
     GetAnimationScene,
     GetColorTransferFunction,
     GetScalarBar,
@@ -16,8 +20,10 @@ from paraview.simple import (
     OpenDataFile,
     Render,
     SaveState,
+    SetActiveView,
     Slice,
     Show,
+    Text,
     a3DText,
 )
 from vtkmodules.util.numpy_support import vtk_to_numpy
@@ -28,10 +34,21 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # Axes with ticks in km (z = 0 at the ground).
 # The grids are loaded but hidden.
 # The center of the map projection (main.py): white vertical line from the ground, labelled with its latitude and longitude.
+# Second tab "Conductivity padding": the ground layers with the PML, the south-west quarter (x and y below the projection center) cut away to show the inside, coloured by sigma
+# (x and y edges, log scale in 10 bins, vertical axis stretched). The black lines mark where the PML starts, the padding is what lies outside them. The air (sigma = 0) is not drawn.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
 import main  # noqa: E402
+
+
+def label_axes(view):
+    view.AxesGrid.Visibility = 1
+    view.AxesGrid.XTitle, view.AxesGrid.YTitle, view.AxesGrid.ZTitle = "x (km)", "y (km)", "z (km)"
+    for axis in "XYZ":
+        setattr(view.AxesGrid, f"{axis}TitleFontSize", 16)
+        setattr(view.AxesGrid, f"{axis}LabelFontSize", 14)
+
 
 folder = os.path.join(case_folder, "results", "paraview")
 view = CreateView("RenderView")
@@ -112,11 +129,7 @@ label_display.Ambient, label_display.Diffuse = 1.0, 0.0
 label_display.Orientation = [90, 0, 0]
 label_display.Translation = [center_bounds[0], center_bounds[2], center_bounds[5] + 40]
 
-view.AxesGrid.Visibility = 1
-view.AxesGrid.XTitle, view.AxesGrid.YTitle, view.AxesGrid.ZTitle = "x (km)", "y (km)", "z (km)"
-for axis in "XYZ":
-    setattr(view.AxesGrid, f"{axis}TitleFontSize", 16)
-    setattr(view.AxesGrid, f"{axis}LabelFontSize", 14)
+label_axes(view)
 Render(view)
 bounds = sources["pml_outer_box"].GetDataInformation().GetBounds()
 view.CameraFocalPoint = [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, 0]
@@ -124,4 +137,80 @@ view.CameraPosition = [-2500, -4800, 3200]
 view.CameraViewUp = [0, 0, 1]
 view.ResetCamera(False)
 Render(view)
+
+padding_view = CreateView("RenderView")
+AssignViewToLayout(view=padding_view, layout=CreateLayout("Conductivity padding"), hint=0)
+sigma_data = servermanager.Fetch(sources["sigma"])
+first_x, last_x, first_y, last_y, first_z, _ = sigma_data.GetExtent()
+spacing = sigma_data.GetSpacing()
+surface_index = round(-sigma_data.GetOrigin()[2] / spacing[2])
+ground = ExtractSubset(registrationName="sigma_ground", Input=sources["sigma"])
+ground.VOI = [first_x, last_x, first_y, last_y, first_z, surface_index - 1]
+ground.UpdatePipeline()
+ground_bounds = ground.GetDataInformation().GetBounds()
+
+center_x, center_y = center_bounds[0], center_bounds[2]
+cut = Clip(registrationName="sigma_ground_cut", Input=ground)
+cut.ClipType = "Box"
+cut.ClipType.UseReferenceBounds = 0
+cut.ClipType.Position = [ground_bounds[0] - spacing[0], ground_bounds[2] - spacing[1], ground_bounds[4] - spacing[2]]
+cut.ClipType.Length = [center_x - ground_bounds[0] + spacing[0], center_y - ground_bounds[2] + spacing[1], ground_bounds[5] - ground_bounds[4] + 2 * spacing[2]]
+cut.Invert = 0
+cut_display = Show(cut, padding_view)
+ColorBy(cut_display, ("POINTS", "sigma", "X"))
+cut_display.Ambient, cut_display.Diffuse = 1.0, 0.0
+
+cut_surface = ExtractSurface(registrationName="sigma_ground_cut_surface", Input=cut)
+pml_start = Contour(registrationName="pml_start", Input=cut_surface, ContourBy=["POINTS", "pml"], Isosurfaces=[0.5])
+pml_start_display = Show(pml_start, padding_view)
+ColorBy(pml_start_display, None)
+pml_start_display.AmbientColor = pml_start_display.DiffuseColor = [0.0, 0.0, 0.0]
+pml_start_display.LineWidth = 4
+
+horizontal_sigma = vtk_to_numpy(sigma_data.GetPointData().GetArray("sigma"))[:, 0]
+sigma_map = GetColorTransferFunction("sigma")
+sigma_map.ApplyPreset("Viridis", True)
+sigma_map.AutomaticRescaleRangeMode = "Never"
+positive_sigma = horizontal_sigma[horizontal_sigma > 0]
+sigma_map.RescaleTransferFunction(10 ** np.floor(np.log10(positive_sigma.min())), 10 ** np.ceil(np.log10(positive_sigma.max())))  # whole decades around the data
+sigma_map.MapControlPointsToLogSpace()
+sigma_map.UseLogScale = 1
+sigma_map.Discretize = 1
+sigma_map.NumberOfTableValues = 10
+cut_display.SetScalarBarVisibility(padding_view, True)
+sigma_bar = GetScalarBar(sigma_map, padding_view)
+sigma_bar.Title = "sigma, x and y edges (S/m)"
+sigma_bar.ComponentTitle = ""
+sigma_bar.ScalarBarLength = 0.4
+sigma_bar.TitleFontSize = 16
+sigma_bar.LabelFontSize = 14
+
+box_displays = [Show(sources[name], padding_view) for name in ("physical_domain_box", "pml_outer_box")]
+for box_display, color in zip(box_displays, ([1.0, 1.0, 1.0], [1.0, 1.0, 0.0])):
+    ColorBy(box_display, None)
+    box_display.AmbientColor = box_display.DiffuseColor = color
+    box_display.LineWidth = 2
+
+vertical_stretch = 4
+for display in [cut_display, pml_start_display, *box_displays]:
+    display.Scale = [1, 1, vertical_stretch]
+padding_view.AxesGrid.DataScale = [1, 1, vertical_stretch]
+
+legend = Text(
+    registrationName="padding_legend",
+    Text=f"black line, white box: physical domain\nyellow box: outer edge of the PML\nvertical axis stretched {vertical_stretch} times",
+)
+legend_display = Show(legend, padding_view)
+legend_display.WindowLocation = "Upper Left Corner"
+legend_display.FontSize = 18
+
+label_axes(padding_view)
+Render(padding_view)
+padding_view.CameraFocalPoint = [center_x, center_y, 0]
+padding_view.CameraPosition = [-2500, -4800, 3200]
+padding_view.CameraViewUp = [0, 0, 1]
+padding_view.ResetCamera(False)
+Render(padding_view)
+
+SetActiveView(view)
 SaveState(os.path.join(folder, "fields.pvsm"))
