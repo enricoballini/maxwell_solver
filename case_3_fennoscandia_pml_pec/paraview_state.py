@@ -15,11 +15,13 @@ from paraview.simple import (
     ExtractSurface,
     GetAnimationScene,
     GetColorTransferFunction,
+    GetDisplayProperties,
     GetScalarBar,
     GetViews,
     Glyph,
     Hide,
     OpenDataFile,
+    ProgrammableSource,
     Render,
     SaveState,
     SetActiveView,
@@ -36,6 +38,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # Axes with ticks in km (z = 0 at the ground).
 # The grids are loaded but hidden.
 # The center of the map projection (main.py): white vertical line from the ground, labelled with its latitude and longitude.
+# Parallels and meridians (white lines, labelled at their first end), projected like the ground conductivity, on both tabs.
 # Second tab "Conductivity padding": the ground with the PML, from the bottom of the grid up to the surface plane (z = 0), the south-west quarter (x and y below the projection center)
 # cut away to show the inside, coloured by sigma (x and y edges, log scale in 10 bins, vertical axis stretched). The x and y edges on the surface plane have the mean of the top layer and the air.
 # The black lines mark where the PML starts, the padding is what lies outside them. The air (sigma = 0) is not drawn.
@@ -44,6 +47,9 @@ case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
 import main  # noqa: E402
 
+graticule_height_above_fields = 10  # km, above the E slice (z = 0) and the B slice (z = 5 km)
+graticule_label_size = 60  # km
+
 
 def label_axes(view):
     view.AxesGrid.Visibility = 1
@@ -51,6 +57,18 @@ def label_axes(view):
     for axis in "XYZ":
         setattr(view.AxesGrid, f"{axis}TitleFontSize", 16)
         setattr(view.AxesGrid, f"{axis}LabelFontSize", 14)
+
+
+def show_graticule(target_view, height):
+    """Parallels and meridians with their labels in target_view, lifted by height (km) from the ground."""
+    for source in (sources["graticule"], graticule_labels):
+        display = Show(source, target_view)
+        display.ColorArrayName = ["POINTS", ""]
+        display.AmbientColor = display.DiffuseColor = [1.0, 1.0, 1.0]
+        display.LineWidth = 2
+        display.Translation = [0, 0, height]
+    label_display = GetDisplayProperties(graticule_labels, target_view)
+    label_display.Ambient, label_display.Diffuse = 1.0, 0.0
 
 
 folder = os.path.join(case_folder, "results", "paraview")
@@ -68,6 +86,7 @@ sources = {
         ("physical_domain_box", "physical_domain_box.vtp"),
         ("pml_outer_box", "pml_outer_box.vtp"),
         ("projection_center", "projection_center.vtp"),
+        ("graticule", "graticule.vtp"),
     ]
 }
 scene = GetAnimationScene()
@@ -131,6 +150,41 @@ label_display.AmbientColor = label_display.DiffuseColor = [1.0, 1.0, 1.0]
 label_display.Ambient, label_display.Diffuse = 1.0, 0.0
 label_display.Orientation = [90, 0, 0]
 label_display.Translation = [center_bounds[0], center_bounds[2], center_bounds[5] + 40]
+
+graticule_data = servermanager.Fetch(sources["graticule"])
+graticule_points = vtk_to_numpy(graticule_data.GetPoints().GetData())
+first_point_of_line = vtk_to_numpy(graticule_data.GetLines().GetOffsetsArray())[:-1]
+graticule_degrees = vtk_to_numpy(graticule_data.GetCellData().GetArray("degrees"))
+graticule_is_parallel = vtk_to_numpy(graticule_data.GetCellData().GetArray("latitude"))
+graticule_label_list = [
+    (f"{degrees:g} {'N' if is_parallel else 'E'}", float(graticule_points[first_point][0]), float(graticule_points[first_point][1]))
+    for first_point, degrees, is_parallel in zip(first_point_of_line, graticule_degrees, graticule_is_parallel)
+]
+# one source for all the labels: every text source shown in a view is one more actor, and with 12 or more the offscreen renderer of pvbatch runs out of textures
+graticule_labels = ProgrammableSource(registrationName="graticule_labels")
+graticule_labels.OutputDataSetType = "vtkPolyData"
+graticule_labels.Script = f"""
+from vtkmodules.vtkCommonTransforms import vtkTransform
+from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+from vtkmodules.vtkFiltersGeneral import vtkTransformFilter
+from vtkmodules.vtkRenderingFreeType import vtkVectorText
+
+all_labels = vtkAppendPolyData()
+for label_text, x, y in {graticule_label_list!r}:
+    vector_text = vtkVectorText()
+    vector_text.SetText(label_text)
+    placement = vtkTransform()
+    placement.Translate(x, y, 0)
+    placement.Scale({graticule_label_size}, {graticule_label_size}, {graticule_label_size})
+    placed_label = vtkTransformFilter()
+    placed_label.SetInputConnection(vector_text.GetOutputPort())
+    placed_label.SetTransform(placement)
+    placed_label.Update()
+    all_labels.AddInputData(placed_label.GetOutput())
+all_labels.Update()
+output.ShallowCopy(all_labels.GetOutput())
+"""
+show_graticule(view, graticule_height_above_fields)
 
 label_axes(view)
 Render(view)
@@ -206,6 +260,8 @@ legend = Text(
 legend_display = Show(legend, padding_view)
 legend_display.WindowLocation = "Upper Left Corner"
 legend_display.FontSize = 18
+
+show_graticule(padding_view, 0)
 
 label_axes(padding_view)
 Render(padding_view)

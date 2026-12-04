@@ -12,6 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping  # noqa: E402
 from utils import preprocess, snapshots  # noqa: E402
 
+from pdb import set_trace as st
+
 # problem setup and data: ---------------------------------------------------
 
 speed_of_light = 299792458  # m/s
@@ -82,7 +84,8 @@ def create_ground_conductivity(
     Shape (nodes along x, nodes along y, layers), the bottom layer first.
     """
     # Electrical conductivity models, provided by LTU - Luleå University of Technology - SE, https://creativecommons.org/licenses/by-nc/4.0/.
-    # Accessed on 30-11-2026 through the EPOS Platform (https://www.epos-eu.org/dataportal)
+    # Accessed on 30-11-2026 through the EPOS ICS-C portal (https://www.ics-c.epos-eu.org/), search "Electrical conductivity models".
+    # The origin of x and y of the raw data (south-west corner of the model) lies at latitude 50 deg, longitude 0 deg.
     with open(conductivity_file) as file:
         ground_model = json.load(file)["Model"]
 

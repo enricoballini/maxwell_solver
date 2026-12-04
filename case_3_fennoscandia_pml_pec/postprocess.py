@@ -3,12 +3,18 @@ import os
 
 import main
 import numpy as np
+from utils import preprocess  # noqa: E402
 
 # Writes the snapshots of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # E.pvd, B.pvd: vectors on the primal and dual nodes (V/km, nT); line_current.pvd: array current (A); sigma.vti: vector (S/m) on the primal nodes;
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
 # projection_center.vtp: vertical line from the ground at the center of the map projection (main.py), the middle of the grid.
+# graticule.vtp: parallels and meridians on the ground (z = 0), projected like the ground conductivity and cut at the physical domain; cell arrays degrees and latitude (1 parallel, 0 meridian).
 # The array pml is 1 in the PML (on the grids, boxes, E, B, sigma), dual is 1 on the dual grid. E, B, sigma cover the PML too if the simulation saved it. Coordinates in km, z = 0 at the ground.
+
+graticule_latitude_step = 5  # degrees between the parallels
+graticule_longitude_step = 10  # degrees between the meridians
+graticule_sample_step = 0.05  # degrees between the points of a line
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs("results/paraview/steps", exist_ok=True)
@@ -98,6 +104,32 @@ def box_edges(low_corner, high_corner):
     return [corners[[a, b]] for a in range(8) for b in range(a + 1, 8) if (a ^ b) in (1, 2, 4)]
 
 
+def graticule_lines(domain_size_km):
+    """Parallels and meridians (km, z = 0 at the ground) inside the physical domain, for the northern and eastern hemispheres.
+
+    The projection is the one of the ground conductivity; the position (0, 0) is the first node of the physical domain.
+    Returns the polylines, their degrees and their latitude flag (1 for a parallel, 0 for a meridian).
+    """
+    sample_longitudes = np.arange(0, 180, graticule_sample_step)
+    sample_latitudes = np.arange(0, 90, graticule_sample_step)
+    lines = [(True, latitude, latitude, sample_longitudes) for latitude in range(0, 90, graticule_latitude_step)]
+    lines += [(False, longitude, sample_latitudes, longitude) for longitude in range(0, 180, graticule_longitude_step)]
+    polylines, degrees, latitude_flags = [], [], []
+    for is_parallel, line_degrees, latitude, longitude in lines:
+        projected_km = preprocess.stereographic_projection(
+            latitude, longitude, main.projection_center_latitude, main.projection_center_longitude, main.projection_scale_factor, main.earth_radius
+        ) / 1e3
+        positions = projected_km + domain_size_km / 2
+        inside = np.all((positions >= 0) & (positions <= domain_size_km), axis=1)
+        run_starts = np.flatnonzero(np.diff(inside.astype(int))) + 1
+        for run, run_is_inside in zip(np.split(positions, run_starts), np.split(inside, run_starts)):
+            if run_is_inside[0] and len(run) > 1:
+                polylines.append(np.column_stack([run, np.zeros(len(run))]))
+                degrees.append(float(line_degrees))
+                latitude_flags.append(float(is_parallel))
+    return polylines, degrees, latitude_flags
+
+
 def grid_planes(is_dual):
     shift = 0.5 if is_dual else 0
     node_count = [n if is_dual else n + 1 for n in extended_shape]
@@ -142,6 +174,8 @@ outer_box = box_edges(position_km(0, 0, 0), position_km(*extended_shape))
 write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"pml": [1.0] * len(outer_box)})
 projection_center = np.array([position_km(extended_shape[0] / 2, extended_shape[1] / 2, surface_index + height) for height in (0, 20)])
 write_polylines("results/paraview/projection_center.vtp", [projection_center])
+graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(main.domain_shape[:2]))
+write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags})
 
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
