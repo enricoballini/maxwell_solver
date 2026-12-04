@@ -13,19 +13,12 @@ from paraview.simple import (
     Delete,
     ExtractSubset,
     ExtractSurface,
-    GetAnimationScene,
     GetColorTransferFunction,
     GetDisplayProperties,
-    GetScalarBar,
     GetViews,
-    Glyph,
-    Hide,
-    OpenDataFile,
     ProgrammableSource,
-    Render,
     SaveState,
     SetActiveView,
-    Slice,
     Show,
     Text,
     a3DText,
@@ -45,18 +38,13 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
+sys.path.insert(0, os.path.dirname(case_folder))
 import main  # noqa: E402
+
+from utils import paraview_scene  # noqa: E402
 
 graticule_height_above_fields = 10  # km, above the E slice (z = 0) and the B slice (z = 5 km)
 graticule_label_size = 60  # km
-
-
-def label_axes(view):
-    view.AxesGrid.Visibility = 1
-    view.AxesGrid.XTitle, view.AxesGrid.YTitle, view.AxesGrid.ZTitle = "x (km)", "y (km)", "z (km)"
-    for axis in "XYZ":
-        setattr(view.AxesGrid, f"{axis}TitleFontSize", 16)
-        setattr(view.AxesGrid, f"{axis}LabelFontSize", 14)
 
 
 def show_graticule(target_view, height):
@@ -74,68 +62,39 @@ def show_graticule(target_view, height):
 folder = os.path.join(case_folder, "results", "paraview")
 view = CreateView("RenderView")
 AssignViewToLayout(view=view, layout=CreateLayout("Layout #1"), hint=0)
-sources = {
-    name: OpenDataFile(os.path.join(folder, file_name), registrationName=name)
-    for name, file_name in [
-        ("E", "E.pvd"),
-        ("B", "B.pvd"),
-        ("line_current", "line_current.pvd"),
-        ("sigma", "sigma.vti"),
-        ("primal_grid", "primal_grid.vtp"),
-        ("dual_grid", "dual_grid.vtp"),
-        ("physical_domain_box", "physical_domain_box.vtp"),
-        ("pml_outer_box", "pml_outer_box.vtp"),
-        ("projection_center", "projection_center.vtp"),
-        ("graticule", "graticule.vtp"),
-    ]
-}
-scene = GetAnimationScene()
-scene.UpdateAnimationUsingDataTimeSteps()
-scene.PlayMode = "Snap To TimeSteps"
-last_time = scene.TimeKeeper.TimestepValues[-1]
-scene.AnimationTime = last_time
-displays = {name: Show(source, view) for name, source in sources.items()}
-for name in ["primal_grid", "dual_grid"]:
-    Hide(sources[name], view)
+sources, displays, last_time = paraview_scene.open_sources(
+    view,
+    folder,
+    {
+        "E": "E.pvd",
+        "B": "B.pvd",
+        "line_current": "line_current.pvd",
+        "sigma": "sigma.vti",
+        "primal_grid": "primal_grid.vtp",
+        "dual_grid": "dual_grid.vtp",
+        "physical_domain_box": "physical_domain_box.vtp",
+        "pml_outer_box": "pml_outer_box.vtp",
+        "projection_center": "projection_center.vtp",
+        "graticule": "graticule.vtp",
+    },
+    hidden_names=["primal_grid", "dual_grid"],
+)
 
 for name, unit in [("E", "V/km"), ("B", "nT")]:
     sources[name].UpdatePipeline(last_time)
     data = servermanager.Fetch(sources[name])
     magnitude = np.linalg.norm(vtk_to_numpy(data.GetPointData().GetArray(name)), axis=1)
     bounds = data.GetBounds()
-    plane = Slice(registrationName=f"{name}_slice", Input=sources[name])
     first_node_in_air = data.GetOrigin()[2] + np.ceil(-data.GetOrigin()[2] / data.GetSpacing()[2]) * data.GetSpacing()[2]
-    plane.SliceType.Origin = [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, first_node_in_air]
-    plane.SliceType.Normal = [0, 0, 1]
-    plane_display = Show(plane, view)
-    ColorBy(plane_display, ("POINTS", name, "Magnitude"))
-    plane_display.SetScalarBarVisibility(view, True)
-    color_map = GetColorTransferFunction(name)
-    color_map.ApplyPreset("Viridis", True)
-    color_map.AutomaticRescaleRangeMode = "Never"
-    color_map.RescaleTransferFunction(*np.percentile(magnitude[magnitude > 0], [1, 99]))
-    color_map.MapControlPointsToLogSpace()
-    color_map.UseLogScale = 1
-    GetScalarBar(color_map, view).Title = f"|{name}| ({unit})"
-    GetScalarBar(color_map, view).ComponentTitle = ""
-    arrows = Glyph(registrationName=f"{name}_arrows", Input=sources[name], GlyphType="Arrow")
-    arrows.OrientationArray = ["POINTS", name]
-    arrows.ScaleArray = ["POINTS", "No scale array"]
-    arrows.GlyphMode = "Uniform Spatial Distribution (Bounds Based)"
-    arrows.MaximumNumberOfSamplePoints = 1000
-    arrows.ScaleFactor = 40
-    arrows_display = Show(arrows, view)
-    arrows_display.ColorArrayName = ["POINTS", ""]
-    arrows_display.AmbientColor = arrows_display.DiffuseColor = [1.0, 1.0, 1.0]
+    paraview_scene.show_slice(view, sources[name], name, [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, first_node_in_air], [0, 0, 1])
+    paraview_scene.set_color_scale(view, name, f"|{name}| ({unit})", np.percentile(magnitude[magnitude > 0], [1, 99]), log_scale=True, bin_count=None)
+    paraview_scene.add_arrows(view, sources[name], name, "No scale array", scale_factor=40, maximum_sample_count=1000)
 
-current_map = GetColorTransferFunction("current")
-current_map.ApplyPreset("Viridis", True)
-GetColorTransferFunction("pml").ApplyPreset("Viridis", True)
-current_map.AutomaticRescaleRangeMode = "Never"
-current_map.RescaleTransferFunction(0.0, float(np.load(os.path.join(case_folder, "results", "source.npz"))["g"].max()))
 displays["line_current"].LineWidth = 3
 displays["line_current"].SetScalarBarVisibility(view, True)
-GetScalarBar(current_map, view).Title = "current (A)"
+current_range = [0.0, float(np.load(os.path.join(case_folder, "results", "source.npz"))["g"].max())]
+paraview_scene.set_color_scale(view, "current", "current (A)", current_range, log_scale=False, bin_count=None)
+GetColorTransferFunction("pml").ApplyPreset("Viridis", True)
 
 displays["projection_center"].LineWidth = 4
 displays["projection_center"].AmbientColor = displays["projection_center"].DiffuseColor = [1.0, 1.0, 1.0]
@@ -186,14 +145,9 @@ output.ShallowCopy(all_labels.GetOutput())
 """
 show_graticule(view, graticule_height_above_fields)
 
-label_axes(view)
-Render(view)
+paraview_scene.label_axes(view)
 bounds = sources["pml_outer_box"].GetDataInformation().GetBounds()
-view.CameraFocalPoint = [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, 0]
-view.CameraPosition = [-2500, -4800, 3200]
-view.CameraViewUp = [0, 0, 1]
-view.ResetCamera(False)
-Render(view)
+paraview_scene.set_camera(view, [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, 0], [-2500, -4800, 3200])
 
 padding_view = CreateView("RenderView")
 AssignViewToLayout(view=padding_view, layout=CreateLayout("Conductivity padding"), hint=0)
@@ -225,19 +179,10 @@ pml_start_display.AmbientColor = pml_start_display.DiffuseColor = [0.0, 0.0, 0.0
 pml_start_display.LineWidth = 4
 
 horizontal_sigma = vtk_to_numpy(sigma_data.GetPointData().GetArray("sigma"))[:, 0]
-sigma_map = GetColorTransferFunction("sigma")
-sigma_map.ApplyPreset("Viridis", True)
-sigma_map.AutomaticRescaleRangeMode = "Never"
 positive_sigma = horizontal_sigma[horizontal_sigma > 0]
-sigma_map.RescaleTransferFunction(10 ** np.floor(np.log10(positive_sigma.min())), 10 ** np.ceil(np.log10(positive_sigma.max())))  # whole decades around the data
-sigma_map.MapControlPointsToLogSpace()
-sigma_map.UseLogScale = 1
-sigma_map.Discretize = 1
-sigma_map.NumberOfTableValues = 10
+sigma_range = [10 ** np.floor(np.log10(positive_sigma.min())), 10 ** np.ceil(np.log10(positive_sigma.max()))]  # whole decades around the data
 cut_display.SetScalarBarVisibility(padding_view, True)
-sigma_bar = GetScalarBar(sigma_map, padding_view)
-sigma_bar.Title = "sigma, x and y edges (S/m)"
-sigma_bar.ComponentTitle = ""
+sigma_bar = paraview_scene.set_color_scale(padding_view, "sigma", "sigma, x and y edges (S/m)", sigma_range, log_scale=True, bin_count=10)
 sigma_bar.ScalarBarLength = 0.4
 sigma_bar.TitleFontSize = 16
 sigma_bar.LabelFontSize = 14
@@ -263,13 +208,8 @@ legend_display.FontSize = 18
 
 show_graticule(padding_view, 0)
 
-label_axes(padding_view)
-Render(padding_view)
-padding_view.CameraFocalPoint = [center_x, center_y, 0]
-padding_view.CameraPosition = [-2500, -4800, 3200]
-padding_view.CameraViewUp = [0, 0, 1]
-padding_view.ResetCamera(False)
-Render(padding_view)
+paraview_scene.label_axes(padding_view)
+paraview_scene.set_camera(padding_view, [center_x, center_y, 0], [-2500, -4800, 3200])
 
 SetActiveView(view)
 SaveState(os.path.join(folder, "fields.pvsm"))

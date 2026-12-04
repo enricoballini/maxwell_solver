@@ -1,22 +1,14 @@
 import os
+import sys
 
 import numpy as np
 from paraview import servermanager
 from paraview.simple import (
     AssignViewToLayout,
-    ColorBy,
     CreateLayout,
     CreateView,
-    GetAnimationScene,
     GetColorTransferFunction,
-    GetScalarBar,
-    Glyph,
-    Hide,
-    OpenDataFile,
-    Render,
     SaveState,
-    Slice,
-    Show,
 )
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
@@ -27,80 +19,45 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # The grids are loaded but hidden.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(case_folder))
+from utils import paraview_scene  # noqa: E402
+
 folder = os.path.join(case_folder, "results", "paraview")
 view = CreateView("RenderView")
 AssignViewToLayout(view=view, layout=CreateLayout("Layout #1"), hint=0)
-sources = {
-    name: OpenDataFile(os.path.join(folder, file_name), registrationName=name)
-    for name, file_name in [
-        ("E", "E.pvd"),
-        ("B", "B.pvd"),
-        ("line_current", "line_current.pvd"),
-        ("sigma", "sigma.vti"),
-        ("primal_grid", "primal_grid.vtp"),
-        ("dual_grid", "dual_grid.vtp"),
-        ("physical_domain_box", "physical_domain_box.vtp"),
-        ("pml_outer_box", "pml_outer_box.vtp"),
-    ]
-}
-scene = GetAnimationScene()
-scene.UpdateAnimationUsingDataTimeSteps()
-scene.PlayMode = "Snap To TimeSteps"
-last_time = scene.TimeKeeper.TimestepValues[-1]
-scene.AnimationTime = last_time
-displays = {name: Show(source, view) for name, source in sources.items()}
-for name in ["primal_grid", "dual_grid"]:
-    Hide(sources[name], view)
+sources, displays, last_time = paraview_scene.open_sources(
+    view,
+    folder,
+    {
+        "E": "E.pvd",
+        "B": "B.pvd",
+        "line_current": "line_current.pvd",
+        "sigma": "sigma.vti",
+        "primal_grid": "primal_grid.vtp",
+        "dual_grid": "dual_grid.vtp",
+        "physical_domain_box": "physical_domain_box.vtp",
+        "pml_outer_box": "pml_outer_box.vtp",
+    },
+    hidden_names=["primal_grid", "dual_grid"],
+)
 
 for name, unit in [("E", "V/km"), ("B", "nT")]:
     sources[name].UpdatePipeline(last_time)
     data = servermanager.Fetch(sources[name])
     magnitude = np.linalg.norm(vtk_to_numpy(data.GetPointData().GetArray(name)), axis=1)
     bounds = data.GetBounds()
-    plane = Slice(registrationName=f"{name}_slice", Input=sources[name])
     first_node_in_air = data.GetOrigin()[2] + np.ceil(-data.GetOrigin()[2] / data.GetSpacing()[2]) * data.GetSpacing()[2]
-    plane.SliceType.Origin = [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, first_node_in_air]
-    plane.SliceType.Normal = [0, 0, 1]
-    plane_display = Show(plane, view)
-    ColorBy(plane_display, ("POINTS", name, "Magnitude"))
-    plane_display.SetScalarBarVisibility(view, True)
-    color_map = GetColorTransferFunction(name)
-    color_map.ApplyPreset("Viridis", True)
-    color_map.AutomaticRescaleRangeMode = "Never"
-    color_map.RescaleTransferFunction(*np.percentile(magnitude[magnitude > 0], [1, 99]))
-    color_map.MapControlPointsToLogSpace()
-    color_map.UseLogScale = 1
-    GetScalarBar(color_map, view).Title = f"|{name}| ({unit})"
-    GetScalarBar(color_map, view).ComponentTitle = ""
-    arrows = Glyph(registrationName=f"{name}_arrows", Input=sources[name], GlyphType="Arrow")
-    arrows.OrientationArray = ["POINTS", name]
-    arrows.ScaleArray = ["POINTS", "No scale array"]
-    arrows.GlyphMode = "Uniform Spatial Distribution (Bounds Based)"
-    arrows.MaximumNumberOfSamplePoints = 1000
-    arrows.ScaleFactor = 40
-    arrows_display = Show(arrows, view)
-    arrows_display.ColorArrayName = ["POINTS", ""]
-    arrows_display.AmbientColor = arrows_display.DiffuseColor = [1.0, 1.0, 1.0]
+    paraview_scene.show_slice(view, sources[name], name, [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, first_node_in_air], [0, 0, 1])
+    paraview_scene.set_color_scale(view, name, f"|{name}| ({unit})", np.percentile(magnitude[magnitude > 0], [1, 99]), log_scale=True, bin_count=None)
+    paraview_scene.add_arrows(view, sources[name], name, "No scale array", scale_factor=40, maximum_sample_count=1000)
 
-current_map = GetColorTransferFunction("current")
-current_map.ApplyPreset("Viridis", True)
-GetColorTransferFunction("pml").ApplyPreset("Viridis", True)
-current_map.AutomaticRescaleRangeMode = "Never"
-current_map.RescaleTransferFunction(0.0, float(np.load(os.path.join(case_folder, "results", "source.npz"))["g"].max()))
 displays["line_current"].LineWidth = 3
 displays["line_current"].SetScalarBarVisibility(view, True)
-GetScalarBar(current_map, view).Title = "current (A)"
+current_range = [0.0, float(np.load(os.path.join(case_folder, "results", "source.npz"))["g"].max())]
+paraview_scene.set_color_scale(view, "current", "current (A)", current_range, log_scale=False, bin_count=None)
+GetColorTransferFunction("pml").ApplyPreset("Viridis", True)
 
-view.AxesGrid.Visibility = 1
-view.AxesGrid.XTitle, view.AxesGrid.YTitle, view.AxesGrid.ZTitle = "x (km)", "y (km)", "z (km)"
-for axis in "XYZ":
-    setattr(view.AxesGrid, f"{axis}TitleFontSize", 16)
-    setattr(view.AxesGrid, f"{axis}LabelFontSize", 14)
-Render(view)
+paraview_scene.label_axes(view)
 bounds = sources["pml_outer_box"].GetDataInformation().GetBounds()
-view.CameraFocalPoint = [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, 0]
-view.CameraPosition = [-2500, -4800, 3200]
-view.CameraViewUp = [0, 0, 1]
-view.ResetCamera(False)
-Render(view)
+paraview_scene.set_camera(view, [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, 0], [-2500, -4800, 3200])
 SaveState(os.path.join(folder, "fields.pvsm"))
