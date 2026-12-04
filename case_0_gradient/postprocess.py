@@ -3,11 +3,14 @@ import os
 
 import matplotlib
 import matplotlib.pyplot as plt
+import main
 import numpy as np
 from PIL import Image
+from utils import vtk_files
 
 # Plots the data that main.py saves in results/ as PDFs in results/figures/,
 # and joins the frames into the animation results/figures/Ex_Ey.gif.
+# Also writes the snapshots as ParaView files in results/paraview/ (below); paraview_state.py then writes fields.pvsm, which opens them all.
 # Run it where there is matplotlib (e.g. the laptop), after copying results/ from the cluster.
 
 matplotlib.use("Agg")  # only write the PDFs, never open plot windows
@@ -64,3 +67,109 @@ for n, file in enumerate(files):
 
 # 0.1 s per frame, as the plt.pause(0.1) of GICsimulation.m; loop=0 repeats forever
 frames[0].save("results/figures/Ex_Ey.gif", save_all=True, append_images=frames[1:], duration=100, loop=0)
+
+
+# ParaView files in results/paraview/, coordinates in km, z = 0 on the ground surface (the plane the snapshots are taken on):
+# Ex.pvd, Ey.pvd: scalar on the Ex and Ey nodes of the surface plane (V/km); sigma.vti: conductivity of the top ground layer (S/m) on the primal nodes of the plane;
+# line_current.pvd: the line current (A) at its height above the ground; primal_grid.vtp, dual_grid.vtp: grid lines on the surface plane;
+# domain_box.vtp, pml_outer_box.vtp: the PML (main.pml_size cells on every side) is in between. The array pml is 1 in the PML, dual is 1 on the dual grid.
+
+
+def position_km(node_x, node_y, node_z):
+    """Positions (km), shape (..., 3), of nodes given by their indices along x, y, z (half-integers on the dual grid)."""
+    origin = [main.pml_size, main.pml_size, main.ground_layer_count]
+    node_indices = np.stack(np.broadcast_arrays(node_x, node_y, node_z), axis=-1)
+    return (node_indices - origin) * main.cell_size / 1e3
+
+
+def nodes_in_pml(node_count_x, node_count_y):
+    """1 on the nodes of the PML, 0 in the physical domain (the nodes with the domain on both sides)."""
+    in_pml = np.ones((node_count_x, node_count_y))
+    in_pml[main.pml_size : node_count_x - main.pml_size, main.pml_size : node_count_y - main.pml_size] = 0
+    return in_pml
+
+
+def create_surface_grid_lines(node_counts, is_dual):
+    """Lines along x and y through the nodes of the surface plane, cut where the PML starts; returns the polylines and their cell arrays."""
+    shift = 0.5 if is_dual else 0
+    line_counts = [n - 1 if is_dual else n for n in node_counts]
+    polylines, pml_flags = [], []
+    for line_axis in (0, 1):
+        other_axis = 1 - line_axis
+        first_physical, last_physical = main.pml_size, line_counts[line_axis] - 1 - main.pml_size
+        for other_node in range(line_counts[other_axis]):
+            other_in_pml = not main.pml_size <= other_node <= line_counts[other_axis] - 1 - main.pml_size
+            for first, last, in_pml in [
+                (0, first_physical, True),
+                (first_physical, last_physical, other_in_pml),
+                (last_physical, line_counts[line_axis] - 1, True),
+            ]:
+                nodes = np.arange(first, last + 1) + shift
+                coordinates = [None, None]
+                coordinates[line_axis] = nodes
+                coordinates[other_axis] = other_node + shift
+                polylines.append(position_km(*coordinates, main.ground_layer_count))
+                pml_flags.append(float(in_pml))
+    return polylines, {"pml": pml_flags, "dual": [float(is_dual)] * len(pml_flags)}
+
+
+def write_paraview_files():
+    os.makedirs("results/paraview/steps", exist_ok=True)
+    for old_file in glob.glob("results/paraview/*.vt[ip]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
+        os.remove(old_file)
+    cell_km = main.cell_size / 1e3
+    spacing = (cell_km, cell_km, cell_km)
+    node_counts = main.grid_shape[:2]
+    in_pml = nodes_in_pml(*node_counts)[:, :, None]
+    surface_node = main.ground_layer_count
+
+    for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
+        polylines, cell_arrays = create_surface_grid_lines(node_counts, is_dual)
+        vtk_files.write_polylines(f"results/paraview/{name}.vtp", polylines, cell_arrays=cell_arrays)
+    for name, low_node, high_node, pml_flag in [
+        ("domain_box", [main.pml_size] * 3, [main.pml_size + round(length / main.cell_size) for length in (main.domain_x_length, main.domain_y_length, main.domain_z_length)], 0.0),
+        ("pml_outer_box", [0] * 3, [n - 1 for n in main.grid_shape], 1.0),
+    ]:
+        edges = vtk_files.box_edges(position_km(*low_node), position_km(*high_node))
+        vtk_files.write_polylines(f"results/paraview/{name}.vtp", edges, cell_arrays={"pml": [pml_flag] * len(edges)})
+
+    ground_conductivity = main.create_ground_conductivity(
+        main.grid_shape, main.ground_layer_count, main.left_conductivity, main.right_conductivity, main.gradient_first_node, main.gradient_end_node, main.gradient_factor
+    )
+    vtk_files.write_image_data(
+        "results/paraview/sigma.vti",
+        (*node_counts, 1),
+        position_km(0, 0, surface_node),
+        spacing,
+        {"sigma": ground_conductivity[:, :, -1:], "pml": in_pml},
+    )
+
+    first_current_x, last_current_x, current_y, _, current_z, _ = main.current_indices
+    line_nodes = np.arange(first_current_x, last_current_x + 1)
+    line_points = position_km(line_nodes, current_y, current_z)
+    source_current = np.load("results/source.npz")["g"]
+
+    time_steps = {"Ex": [], "Ey": [], "line_current": []}
+    for n, file in enumerate(files):
+        fields = np.load(file)
+        step = int(fields["step"])
+        t = (step + 1) * main.time_step
+        print(f"ParaView snapshot {n + 1}/{len(files)}: step {step}, t = {t:.3f} s", flush=True)
+        for name, node_offset in [("Ex", (0.5, 0, 0)), ("Ey", (0, 0.5, 0))]:
+            file_name = f"steps/{name}_{step:06d}.vti"
+            vtk_files.write_image_data(
+                f"results/paraview/{file_name}",
+                (*node_counts, 1),
+                position_km(node_offset[0], node_offset[1], surface_node),
+                spacing,
+                {name: fields[name][:, :, None] * km, "pml": in_pml},
+            )
+            time_steps[name].append((t, file_name))
+        file_name = f"steps/line_current_{step:06d}.vtp"
+        vtk_files.write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), source_current[step])})
+        time_steps["line_current"].append((t, file_name))
+    for name, steps in time_steps.items():
+        vtk_files.write_collection(f"results/paraview/{name}.pvd", steps)
+
+
+write_paraview_files()
