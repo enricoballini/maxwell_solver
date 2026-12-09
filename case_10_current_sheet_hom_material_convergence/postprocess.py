@@ -75,8 +75,8 @@ def convergence_study():
         (space_axes, cell_sizes, space_errors, space_refinements),
         (time_axes, time_steps, time_errors, time_refinements),
     ):
-        axes.loglog(steps, errors[0], "o-", markersize=3, label=r"$\mathbf{E}$")
-        axes.loglog(steps, errors[1], "s-", markersize=3, label=r"$\mathbf{B}$")
+        axes.loglog(steps, errors[0], "o-", markersize=3, color="tab:orange", label=r"$\mathbf{E}$")
+        axes.loglog(steps, errors[1], "s-", markersize=3, color="tab:blue", label=r"$\mathbf{B}$")
         axes.loglog(
             steps,
             errors[0, 0] * (refinements[0] / refinements) ** 2,

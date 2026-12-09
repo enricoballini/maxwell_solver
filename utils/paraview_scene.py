@@ -1,6 +1,8 @@
 import os
 
 from paraview.simple import (
+    AppendAttributes,
+    Calculator,
     ColorBy,
     GetAnimationScene,
     GetColorTransferFunction,
@@ -29,6 +31,12 @@ def open_sources(view, folder, file_names, hidden_names):
     for name in hidden_names:
         Hide(sources[name], view)
     return sources, displays, last_time
+
+
+def add_difference(first_source, second_source, first_name, second_name, name):
+    """Source with the vector array name = second_name - first_name, of two sources on the same grid and time steps."""
+    both = AppendAttributes(registrationName=f"{name}_inputs", Input=[first_source, second_source])
+    return Calculator(registrationName=name, Input=both, ResultArrayName=name, Function=f"{second_name}-{first_name}")
 
 
 def show_slice(view, source, name, origin, normal):
@@ -69,7 +77,7 @@ def set_color_scale(view, name, title, value_range, log_scale, bin_count):
 def add_arrows(view, source, name, scale_array_name, scale_factor, maximum_sample_count):
     """White arrows along the vector array name of source, at about maximum_sample_count points spread in its volume.
 
-    scale_array_name: array whose magnitude scales the arrows, or "No scale array" for arrows of equal length. scale_factor: length of an arrow of unit scale.
+    scale_array_name: array whose magnitude scales the arrows, or "No scale array" for arrows of equal length. scale_factor: length of an arrow of unit scale. Returns the arrows display.
     """
     arrows = Glyph(registrationName=f"{name}_arrows", Input=source, GlyphType="Arrow")
     arrows.OrientationArray = ["POINTS", name]
@@ -80,6 +88,7 @@ def add_arrows(view, source, name, scale_array_name, scale_factor, maximum_sampl
     arrows_display = Show(arrows, view)
     arrows_display.ColorArrayName = ["POINTS", ""]
     arrows_display.AmbientColor = arrows_display.DiffuseColor = [1.0, 1.0, 1.0]
+    return arrows_display
 
 
 def label_axes(view):

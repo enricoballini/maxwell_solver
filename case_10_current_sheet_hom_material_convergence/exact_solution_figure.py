@@ -15,18 +15,16 @@ height = np.linspace(-1.1 * front_reach, 1.1 * front_reach, 2201)
 figure, (K_axes, E_axes, B_axes) = plt.subplots(1, 3, figsize=(6.6, 2.2), layout="constrained")
 ramp_time = np.linspace(0, main.run_time, 200)
 K_axes.plot(ramp_time * 1e3, main.sheet_current(ramp_time), color="black")
-for time_fraction, label, line_style, color_position in (
-    (1 / 2, r"$t = T/2$", "-.", 0.75),
-    (3 / 4, r"$t = 3T/4$", "--", 0.45),
-    (1, r"$t = T$", "-", 0),
+for time_fraction, label, line_style in (
+    (1 / 2, r"$t = T/2$", "-."),
+    (3 / 4, r"$t = 3T/4$", "--"),
+    (1, r"$t = T$", "-"),
 ):
     time = time_fraction * main.run_time
-    color = plt.cm.viridis(color_position)
-    K_axes.plot(time * 1e3, main.sheet_current(time), "o", color=color, markersize=4)
+    K_axes.plot(time * 1e3, main.sheet_current(time), "o", color="black", markersize=4)
     electric, magnetic = main.reference_solution(0, 0, main.sheet_z + height, time)
-    line_settings = dict(label=label, linestyle=line_style, color=color)
-    E_axes.plot(height / 1e3, electric[0], **line_settings)
-    B_axes.plot(height / 1e3, magnetic[1] * 1e9, **line_settings)
+    E_axes.plot(height / 1e3, electric[0], label=label, linestyle=line_style, color="tab:orange")
+    B_axes.plot(height / 1e3, magnetic[1] * 1e9, label=label, linestyle=line_style, color="tab:blue")
 
 K_axes.set_xlabel(r"$t$ (ms)")
 K_axes.set_ylabel(r"$K$ (A/m)")
@@ -38,5 +36,12 @@ for axes in (E_axes, B_axes):
     axes.set_xlim(height[0] / 1e3, height[-1] / 1e3)
 for axes in (K_axes, E_axes, B_axes):
     axes.grid(alpha=0.3)
-K_axes.legend(*E_axes.get_legend_handles_labels(), loc="upper left")
+K_axes.legend(
+    handles=[
+        matplotlib.lines.Line2D([], [], color="black", linestyle=line.get_linestyle(), label=line.get_label())
+        for line in E_axes.get_lines()
+        if not line.get_label().startswith("_")
+    ],
+    loc="upper left",
+)
 figure.savefig("results/figures/sheet_ramp_exact.pdf")

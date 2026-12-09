@@ -70,7 +70,7 @@ frames[0].save("results/figures/Ex_Ey.gif", save_all=True, append_images=frames[
 
 
 # ParaView files in results/paraview/, coordinates in km, z = 0 on the ground surface (the plane the snapshots are taken on):
-# Ex.pvd, Ey.pvd: scalar on the Ex and Ey nodes of the surface plane (V/km); sigma.vti: conductivity of the top ground layer (S/m) on the primal nodes of the plane;
+# Ex.pvd, Ey.pvd: scalar on the Ex and Ey nodes of the surface plane (V/km); sigma.vti: vector (S/m) of the x, y, z edges on the primal nodes of the ground, PML included, up to the surface plane;
 # line_current.pvd: the line current (A) at its height above the ground; primal_grid.vtp, dual_grid.vtp: grid lines on the surface plane;
 # domain_box.vtp, pml_outer_box.vtp: the PML (main.pml_size cells on every side) is in between. The array pml is 1 in the PML, dual is 1 on the dual grid.
 
@@ -134,14 +134,30 @@ def write_paraview_files():
         vtk_files.write_polylines(f"results/paraview/{name}.vtp", edges, cell_arrays={"pml": [pml_flag] * len(edges)})
 
     ground_conductivity = main.create_ground_conductivity(
-        main.grid_shape, main.ground_layer_count, main.left_conductivity, main.right_conductivity, main.gradient_first_node, main.gradient_end_node, main.gradient_factor
+        main.grid_shape,
+        main.ground_layer_count,
+        main.left_conductivity,
+        main.right_conductivity,
+        main.gradient_first_node,
+        main.gradient_end_node,
+        main.gradient_factor,
+    )
+    conductivity = main.create_conductivity(
+        ground_conductivity, main.grid_shape, main.air_conductivity
+    )
+    ground_node_count = main.ground_layer_count + 1  # the layers and the surface plane
+    ground_nodes_in_pml = np.maximum(
+        in_pml, (np.arange(ground_node_count) < main.pml_size)[None, None, :]
     )
     vtk_files.write_image_data(
         "results/paraview/sigma.vti",
-        (*node_counts, 1),
-        position_km(0, 0, surface_node),
+        (*node_counts, ground_node_count),
+        position_km(0, 0, 0),
         spacing,
-        {"sigma": ground_conductivity[:, :, -1:], "pml": in_pml},
+        {
+            "sigma": np.moveaxis(conductivity[:, :, :, :ground_node_count], 0, -1),
+            "pml": ground_nodes_in_pml,
+        },
     )
 
     first_current_x, last_current_x, current_y, _, current_z, _ = main.current_indices

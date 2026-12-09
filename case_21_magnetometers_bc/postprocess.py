@@ -1,133 +1,324 @@
+# ruff: noqa: I001
+import glob
 import os
 
-import matplotlib.pyplot as plt
+import main  # puts the folder of utils on the path
 import numpy as np
-from matplotlib.colors import BoundaryNorm
+from utils import preprocess, vtk_files
 
-import main
+# Writes the results of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
+# Time series at the measurement times:
+#   reference_E.pvd, reference_B.pvd, reconstructed_E.pvd, reconstructed_B.pvd: arrays E (V/km), B (nT) on the primal and dual nodes;
+#   difference_E.pvd, difference_B.pvd: arrays E_difference, B_difference, reconstructed minus reference.
+#   reference_current.pvd: surface current density (A/m) on the plane z = z0, array reference_current.
+#   reference_boundary.pvd, reconstructed_boundary.pvd: B_x, B_y (nT) on the plane k_g + 1/2 (z = 5 km) at the cell centres: the reference, and the boundary data of the reconstruction
+#   (thin-plate spline of the station values), arrays reference_boundary and reconstructed_boundary.
+# stations.vtp: a cross at every station. sigma.vti: vector (S/m) on the primal nodes.
+# primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
+# projection_center.vtp: vertical line from the ground at the center of the map projection (main.py), the middle of the grid.
+# graticule.vtp: parallels and meridians on the ground (z = 0), projected like the ground conductivity and cut at the physical domain; cell arrays degrees and latitude (1 parallel, 0 meridian).
+# The array pml is 1 in the PML (on the grids, boxes, E, B, sigma), dual is 1 on the dual grid. Coordinates in km, z = 0 at the ground.
 
-plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
+graticule_latitude_step = 2  # degrees between the parallels
+graticule_longitude_step = 4  # degrees between the meridians
+graticule_sample_step = 0.05  # degrees between the points of a line
+station_cross_half_length = 15  # km
 
 volts_per_kilometer_per_volt_per_meter = 1e3
 nanotesla_per_tesla = 1e9
-color_bin_count = 10
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
-os.makedirs("results/figures", exist_ok=True)
-reference, exact, stations = (
-    np.load(f"results/{name}.npz") for name in ("reference", "exact", "stations")
-)
-station_data = np.load("results/station_data.npz")
-data_times = station_data["data_steps"] * main.time_step
-physical = (
-    slice(main.pml_size, main.pml_size + main.domain_shape[0]),
-    slice(main.pml_size, main.pml_size + main.domain_shape[1]),
+os.makedirs("results/paraview/steps", exist_ok=True)
+for old_file in (
+    glob.glob("results/paraview/*.vt[ipm]")
+    + glob.glob("results/paraview/*.pvd")
+    + glob.glob("results/paraview/steps/*.vt[ip]")
+):
+    os.remove(old_file)
+
+ground_conductivity = main.create_ground_conductivity(
+    main.conductivity_file,
+    main.domain_shape,
+    main.cell_size,
+    main.projection_center_latitude,
+    main.projection_center_longitude,
+    main.projection_scale_factor,
+    main.earth_radius,
 )
 cell_km = main.cell_size / 1e3
+spacing_km = (cell_km, cell_km, cell_km)
+pml_size = main.pml_size
+surface_index = pml_size + ground_conductivity.shape[2]
+sheet_node = surface_index + round(main.sheet_height / main.cell_size)
+domain_shape = list(main.domain_shape)
+extended_shape = list(main.grid_shape)
+in_pml = np.ones(extended_shape)
+in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
 
 
-def horizontal_electric_field(run, time_index):
-    """|(E_x, E_y)| (V/km) at the centres of the surface cells of the physical domain."""
-    electric_x = run["Ex"][time_index]
-    electric_y = run["Ey"][time_index]
-    cell_x = (electric_x[:-1, :-1] + electric_x[:-1, 1:]) / 2  # (i + 1/2, j + 1/2)
-    cell_y = (electric_y[:-1, :-1] + electric_y[1:, :-1]) / 2
+def position_km(index_x, index_y, index_z):
     return (
-        volts_per_kilometer_per_volt_per_meter
-        * np.hypot(cell_x, cell_y)[physical[0], physical[1]]
+        np.array([index_x - pml_size, index_y - pml_size, index_z - surface_index])
+        * cell_km
     )
 
 
-def vertical_magnetic_field(run, time_index):
-    """B_z (nT) at the centres of the surface cells of the physical domain."""
-    return (
-        nanotesla_per_tesla
-        * main.vacuum_permeability
-        * run["Hz"][time_index][physical[0], physical[1]]
-    )
+def graticule_lines(domain_size_km):
+    """Parallels and meridians (km, z = 0 at the ground) inside the physical domain, for the northern and eastern hemispheres.
 
-
-def show_map(axes, values, value_range, title, colorbar_label):
-    edges = np.linspace(*value_range, color_bin_count + 1)
-    extent_km = (0, main.domain_x_length / 1e3, 0, main.domain_y_length / 1e3)
-    image = axes.imshow(
-        values.T,
-        origin="lower",
-        extent=extent_km,
-        cmap="viridis",
-        norm=BoundaryNorm(edges, 256),
-    )
-    axes.plot(
-        (station_data["station_i"] - main.pml_size + 0.5) * cell_km,
-        (station_data["station_j"] - main.pml_size + 0.5) * cell_km,
-        "w.",
-        markersize=3,
-    )
-    axes.set_title(title)
-    axes.set_xlabel(r"$x$ (km)")
-    axes.set_ylabel(r"$y$ (km)")
-    plt.colorbar(image, ax=axes, label=colorbar_label, ticks=edges[::2])
-
-
-# surface maps at the peak of the pulse
-peak_index = len(data_times) // 2
-figure, axes_grid = plt.subplots(2, 3, figsize=(10, 6.4))
-for axes_row, field, unit, symbol in [
-    (axes_grid[0], horizontal_electric_field, "V/km", r"|(E_x, E_y)|"),
-    (axes_grid[1], vertical_magnetic_field, "nT", r"B_z"),
-]:
-    reference_values = field(reference, peak_index)
-    station_values = field(stations, peak_index)
-    shared_range = (
-        min(reference_values.min(), station_values.min()),
-        max(reference_values.max(), station_values.max()),
-    )
-    difference = station_values - reference_values
-    show_map(
-        axes_row[0], reference_values, shared_range, "reference", f"${symbol}$ ({unit})"
-    )
-    show_map(
-        axes_row[1],
-        station_values,
-        shared_range,
-        "station data",
-        f"${symbol}$ ({unit})",
-    )
-    show_map(
-        axes_row[2],
-        difference,
-        (difference.min(), difference.max()),
-        "station data $-$ reference",
-        f"difference ({unit})",
-    )
-figure.suptitle(f"Surface, $t = {data_times[peak_index]:.2f}$ s")
-figure.tight_layout()
-figure.savefig("results/figures/surface_maps.pdf")
-
-# differences over time
-figure, axes = plt.subplots(figsize=(4.5, 3))
-for run, line_style, run_label in [
-    (exact, "--", "exact data"),
-    (stations, "-", "station data"),
-]:
-    for name, components, color, symbol in [
-        ("E", ("Ex", "Ey"), "tab:orange", r"$E_x, E_y$"),
-        ("B", ("Hz",), "tab:blue", r"$B_z$"),
-    ]:
-        errors = main.relative_difference_per_time(
-            tuple(run[c][:, physical[0], physical[1]] for c in components),
-            tuple(reference[c][:, physical[0], physical[1]] for c in components),
+    The projection is the one of the ground conductivity; the position (0, 0) is the first node of the physical domain.
+    Returns the polylines, their degrees and their latitude flag (1 for a parallel, 0 for a meridian).
+    """
+    sample_longitudes = np.arange(0, 180, graticule_sample_step)
+    sample_latitudes = np.arange(0, 90, graticule_sample_step)
+    lines = [
+        (True, latitude, latitude, sample_longitudes)
+        for latitude in range(0, 90, graticule_latitude_step)
+    ]
+    lines += [
+        (False, longitude, sample_latitudes, longitude)
+        for longitude in range(0, 180, graticule_longitude_step)
+    ]
+    polylines, degrees, latitude_flags = [], [], []
+    for is_parallel, line_degrees, latitude, longitude in lines:
+        projected_km = (
+            preprocess.stereographic_projection(
+                latitude,
+                longitude,
+                main.projection_center_latitude,
+                main.projection_center_longitude,
+                main.projection_scale_factor,
+                main.earth_radius,
+            )
+            / 1e3
         )
-        axes.semilogy(
-            data_times[1:],
-            errors[1:],
-            line_style,
-            color=color,
-            label=f"{symbol}, {run_label}",
+        positions = projected_km + domain_size_km / 2
+        inside = np.all((positions >= 0) & (positions <= domain_size_km), axis=1)
+        run_starts = np.flatnonzero(np.diff(inside.astype(int))) + 1
+        for run, run_is_inside in zip(
+            np.split(positions, run_starts), np.split(inside, run_starts)
+        ):
+            if run_is_inside[0] and len(run) > 1:
+                polylines.append(np.column_stack([run, np.zeros(len(run))]))
+                degrees.append(float(line_degrees))
+                latitude_flags.append(float(is_parallel))
+    return polylines, degrees, latitude_flags
+
+
+def grid_planes(is_dual):
+    shift = 0.5 if is_dual else 0
+    node_count = [n if is_dual else n + 1 for n in extended_shape]
+    last_physical_node = [
+        pml_size + n - 1 if is_dual else pml_size + n for n in domain_shape
+    ]
+    polylines, pml_tags = [], []
+    for fixed_axis, plane_node in enumerate(
+        [extended_shape[0] // 2, extended_shape[1] // 2, surface_index]
+    ):
+        for line_axis in [axis for axis in range(3) if axis != fixed_axis]:
+            other_axis = 3 - fixed_axis - line_axis
+            for other_node in range(node_count[other_axis]):
+                other_in_pml = (
+                    not pml_size <= other_node <= last_physical_node[other_axis]
+                )
+                for first, last, in_pml in [
+                    (0, pml_size, True),
+                    (pml_size, last_physical_node[line_axis], other_in_pml),
+                    (last_physical_node[line_axis], node_count[line_axis] - 1, True),
+                ]:
+                    nodes = np.zeros((last - first + 1, 3))
+                    nodes[:, fixed_axis] = plane_node
+                    nodes[:, other_axis] = other_node
+                    nodes[:, line_axis] = np.arange(first, last + 1)
+                    polylines.append(position_km(*(nodes + shift).T).T)
+                    pml_tags.append(float(in_pml))
+    return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
+
+
+def write_field_series(name, array_name, fields, scale, node_offset, times):
+    """Time series name.pvd of fields (times, 3, *grid_shape), multiplied by scale, on the nodes shifted by node_offset cells."""
+    time_steps = []
+    for time_index, (time, field) in enumerate(zip(times, fields)):
+        file_name = f"steps/{name}_{time_index:02d}.vti"
+        vtk_files.write_image_data(
+            f"results/paraview/{file_name}",
+            extended_shape,
+            position_km(node_offset, node_offset, node_offset),
+            spacing_km,
+            {array_name: np.moveaxis(field, 0, -1) * scale, "pml": in_pml},
         )
-axes.set_xlabel(r"$t$ (s)")
-axes.set_ylabel("difference from the reference")
-axes.legend()
-figure.tight_layout()
-figure.savefig("results/figures/differences_in_time.pdf")
-print("figures in results/figures/")
+        time_steps.append((time, file_name))
+    vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
+
+
+def write_current_series(name, amplitudes, shape_currents, times):
+    """Time series name.pvd of the sheet current sum_a amplitudes[time, a] r_a as a surface current density (A/m) on the primal nodes of the plane z0."""
+    time_steps = []
+    for time_index, (time, shape_amplitudes) in enumerate(zip(times, amplitudes)):
+        current_x, current_y = (
+            main.cell_size * np.tensordot(shape_amplitudes, shape_current, 1)
+            for shape_current in shape_currents
+        )
+        # mean of the two edges of the component next to the node
+        sheet_current = np.zeros((*extended_shape[:2], 1, 3))
+        sheet_current[1:, :, 0, 0] = (current_x[1:, :] + current_x[:-1, :]) / 2
+        sheet_current[:, 1:, 0, 1] = (current_y[:, 1:] + current_y[:, :-1]) / 2
+        file_name = f"steps/{name}_{time_index:02d}.vti"
+        vtk_files.write_image_data(
+            f"results/paraview/{file_name}",
+            sheet_current.shape[:3],
+            position_km(0, 0, sheet_node),
+            spacing_km,
+            {name: sheet_current},
+        )
+        time_steps.append((time, file_name))
+    vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
+
+
+def write_boundary_series(name, tangential_fields, times):
+    """Time series name.pvd of B_x, B_y = tangential_fields[time] = (B_x, B_y) (T, faces of the plane k_g + 1/2) in nT at the cell centres of the plane."""
+    time_steps = []
+    for time_index, (time, (field_x, field_y)) in enumerate(
+        zip(times, tangential_fields)
+    ):
+        boundary = np.zeros((extended_shape[0] - 1, extended_shape[1] - 1, 1, 3))
+        boundary[:, :, 0, 0] = (field_x[:-1, :-1] + field_x[1:, :-1]) / 2
+        boundary[:, :, 0, 1] = (field_y[:-1, :-1] + field_y[:-1, 1:]) / 2
+        file_name = f"steps/{name}_{time_index:02d}.vti"
+        vtk_files.write_image_data(
+            f"results/paraview/{file_name}",
+            boundary.shape[:3],
+            position_km(0.5, 0.5, surface_index + 0.5),
+            spacing_km,
+            {name: boundary * nanotesla_per_tesla},
+        )
+        time_steps.append((time, file_name))
+    vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
+
+
+for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
+    polylines, cell_arrays = grid_planes(is_dual)
+    vtk_files.write_polylines(
+        f"results/paraview/{name}.vtp", polylines, cell_arrays=cell_arrays
+    )
+physical_box = vtk_files.box_edges(
+    position_km(pml_size, pml_size, pml_size),
+    position_km(*[pml_size + n for n in domain_shape]),
+)
+vtk_files.write_polylines(
+    "results/paraview/physical_domain_box.vtp",
+    physical_box,
+    cell_arrays={"pml": [0.0] * len(physical_box)},
+)
+outer_box = vtk_files.box_edges(position_km(0, 0, 0), position_km(*extended_shape))
+vtk_files.write_polylines(
+    "results/paraview/pml_outer_box.vtp",
+    outer_box,
+    cell_arrays={"pml": [1.0] * len(outer_box)},
+)
+projection_center = np.array(
+    [
+        position_km(
+            extended_shape[0] / 2, extended_shape[1] / 2, surface_index + height
+        )
+        for height in (0, 20)
+    ]
+)
+vtk_files.write_polylines("results/paraview/projection_center.vtp", [projection_center])
+graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(
+    cell_km * np.array(main.domain_shape[:2])
+)
+vtk_files.write_polylines(
+    "results/paraview/graticule.vtp",
+    graticule,
+    cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags},
+)
+
+conductivity = main.create_conductivity(
+    ground_conductivity, main.domain_shape, main.air_conductivity, pml_size
+)
+vtk_files.write_image_data(
+    "results/paraview/sigma.vti",
+    extended_shape,
+    position_km(0, 0, 0),
+    spacing_km,
+    {"sigma": np.moveaxis(conductivity, 0, -1), "pml": in_pml},
+)
+
+inversion = np.load("results/inversion.npz")
+measurement_steps = inversion["measurement_steps"]
+times = measurement_steps * main.time_step
+station_nodes = inversion["station_nodes"]
+station_crosses = []
+for station_i, station_j in station_nodes:
+    center = position_km(station_i + 0.5, station_j + 0.5, surface_index)
+    for direction in np.eye(3)[:2]:
+        station_crosses.append(
+            np.array(
+                [
+                    center - station_cross_half_length * direction,
+                    center + station_cross_half_length * direction,
+                ]
+            )
+        )
+vtk_files.write_polylines("results/paraview/stations.vtp", station_crosses)
+
+shape_currents = main.create_shape_currents(
+    main.spline_count_x, main.spline_count_y, main.grid_shape, main.cell_size
+)
+write_current_series(
+    "reference_current", inversion["reference_amplitudes"], shape_currents, times
+)
+
+reference_fields = np.load("results/reference.npz")
+reconstructed_fields = np.load("results/reconstructed.npz")
+plane_i, plane_j = np.indices(extended_shape[:2])
+reference_boundary = [
+    (magnetic_field[0, :, :, surface_index], magnetic_field[1, :, :, surface_index])
+    for magnetic_field in reference_fields["B"]
+]
+station_values = inversion["data"]  # T, (times, stations, 3)
+reconstructed_boundary = []
+for component, face_component in enumerate("xy"):
+    weights = main.solver_plane_mask(face_component, main.grid_shape).reshape(
+        -1, 1
+    ) * main.thin_plate_spline_weights(
+        main.face_positions(
+            face_component, station_nodes[:, 0], station_nodes[:, 1], main.cell_size
+        )
+        / 1e3,
+        main.face_positions(face_component, plane_i, plane_j, main.cell_size).reshape(
+            -1, 2
+        )
+        / 1e3,
+    )
+    reconstructed_boundary.append(
+        (weights @ station_values[:, :, component].T).T.reshape(-1, *extended_shape[:2])
+    )
+write_boundary_series("reference_boundary", reference_boundary, times)
+write_boundary_series(
+    "reconstructed_boundary", list(zip(*reconstructed_boundary)), times
+)
+
+for name, fields in [
+    ("reference", reference_fields),
+    ("reconstructed", reconstructed_fields),
+]:
+    print(f"writing {name}", flush=True)
+    write_field_series(
+        f"{name}_E", "E", fields["E"], volts_per_kilometer_per_volt_per_meter, 0, times
+    )
+    write_field_series(f"{name}_B", "B", fields["B"], nanotesla_per_tesla, 0.5, times)
+print("writing difference", flush=True)
+for field, scale, node_offset in [
+    ("E", volts_per_kilometer_per_volt_per_meter, 0),
+    ("B", nanotesla_per_tesla, 0.5),
+]:
+    write_field_series(
+        f"difference_{field}",
+        f"{field}_difference",
+        reconstructed_fields[field] - reference_fields[field],
+        scale,
+        node_offset,
+        times,
+    )

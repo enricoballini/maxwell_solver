@@ -6,33 +6,38 @@ boundary condition $B_x = \overline B_x$, $B_y = \overline B_y$ on the surface, 
 Theory: `notes-umea/03_physics.tex`, "Second approach: direct data reconstruction" (after
 Araújo 2026, Sec. 1.2). Every parameter is at the top of `main.py`.
 
+## Same problem as case_20
+
+Grid, ground, time window, reference current, stations and measurement times are those of
+case_20, so the two results can be compared:
+
+- 600 km x 600 km on Umeå, 300 km high, 10 km cells, 10 PML cells on every side, 150 000 steps (2.86 s);
+- reference: the current vortex of case_20 on $z_0 = 100$ km (3 x 3 cubic B-splines on the whole grid,
+  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$); `results/reference.npz` is identical to case_20's;
+- 3 stations in random cells of the physical domain (seed 0), the same cells and the same data
+  as case_20 (`results/inversion.npz`);
+- 10 measurement times $t_m = m\,T/10$.
+
 ## Run
 
 ```
-./run.sh                # three simulations, about 3 minutes on the laptop GPU; output in results/log.txt
-./run_postprocess.sh    # results/figures/surface_maps.pdf, results/figures/differences_in_time.pdf
+./run.sh                # two simulations, about 90 s on the laptop GPU; output in results/log.txt
+./run_postprocess.sh    # figures, ParaView files; then open results/paraview/fields.pvsm
 ```
 
 `run.sh` rebuilds `src/libfdtd.so`. On the laptop `nvidia-smi` fails now ("Driver/library version
 mismatch"), so the build step stops; `python -u main.py` with the existing library runs.
 
-## Setup
+## Method
 
-Grid, ground and time window of case_20: 600 km x 600 km on Umeå, 300 km high, 10 km cells,
-10 PML cells on every side, 150 000 steps (2.86 s), conductivity model of case_3.
-
-1. **Reference.** A current vortex at $z_0 = 100$ km, $\psi = I_0\, g(t)\, S(x)\, S(y)$ with
-   $S$ the sum of 3 cubic B-splines on the **physical domain** (zero in the PML, unlike case_20),
-   $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$, $s = t/T$. Air and ground.
-2. **Data.** 36 stations in random cells of the physical domain (seed 0). Each gives $B_x$, $B_y$ on
-   the plane $k_g + 1/2$ (5 km above the ground) and $B_z$ on the ground, every 1000 steps
-   (151 times).
-3. **Boundary data on the plane $k_g + 1/2$.** Thin-plate spline in space (written out as in the notes,
-   `thin_plate_spline_weights`), cubic spline in time.
-4. **Two runs of the ground with the boundary condition**, no ionospheric current, start from zero
-   fields at $t_0 = 0$ (quiet start, so $\lambda = 0$):
-   - *exact data*: $B_x$, $B_y$ of the reference on every face of the plane (spline in time only);
-   - *station data*: the method.
+1. **Reference** and **data**: as in case_20, $B_x$, $B_y$ on the plane $k_g + 1/2$ (5 km above the
+   ground) and $B_z$ on the ground at the 3 stations, at the 10 measurement times.
+2. **Boundary data on the plane $k_g + 1/2$.** Cubic spline in time through the 10 data and the quiet
+   start $\mathbf B = 0$ at $t = 0$; thin-plate spline in space (written out as in the notes,
+   `thin_plate_spline_weights`). With 3 stations the thin-plate spline is the plane through the 3
+   values.
+3. **Ground with the boundary condition**, no ionospheric current, start from zero fields at $t_0 = 0$
+   (quiet start, so $\lambda = 0$).
 
 ## How the boundary condition is set
 
@@ -44,22 +49,28 @@ the plane $k_g + 1/2$. The rest of the ground uses nothing above that plane: the
 problem with the boundary condition, and the air above is a passive copy that it ignores. The
 data are 0 on the outer rows where the solver keeps $\mathbf H = 0$.
 
-Check: with data at every step (600 steps, trial run), the exact-data run equals the reference up
-to $7.5\cdot10^{-7}$ (single precision).
+Check (trial with 36 stations, data at every step of a 600-step run): with the exact $\mathbf B$ on every face of the plane the run equals the
+reference up to $7.5\cdot10^{-7}$ (single precision).
 
 ## Results
 
-Differences on the surface of the physical domain, divided by the largest reference norm over time
-(`results/log.txt`):
+`results/`, as in case_20: `reference.npz`, `reconstructed.npz` (arrays `E`, `B` of shape
+(times, 3, grid) at the 10 measurement times), `inversion.npz` (stations, steps, data, reference
+amplitudes), `log.txt`, `paraview/` (same file names as case_20).
 
-| run | $E_x, E_y$ | $B_z$ | $B_z$ at the stations |
-|---|---|---|---|
-| exact data | $4\cdot10^{-5}$ | $3\cdot10^{-5}$ | $3\cdot10^{-5}$ |
-| station data | $0.20$ | $0.21$ | $0.21$ |
+Differences reconstruction $-$ reference, divided by the largest reference norm over time
+(`results/log.txt`). The ground holds the components in $z \le 0$ of the physical domain:
+$E_x$, $E_y$ up to the surface, $E_z$ up to $-5$ km, $B_x$, $B_y$ up to $-5$ km, $B_z$ up to the surface.
 
-- With exact data the ground is reproduced; the $4\cdot10^{-5}$ comes from the cubic spline in time
-  (every 1000 steps). The simulated $B_z$ equals the measured one: the dropped $\overline B_z$ is recovered.
-- With 36 stations the error is the interpolation error: it sits where the stations are sparse
-  (`surface_maps.pdf`). $B_z$ at the stations differs from the measured one by up to 21 %: the
-  mismatch of the notes, $B_z - \overline B_z$, measures how far the interpolated data are from a field
-  of this ground.
+| $t$ (s) | $E$, physical domain | $B$, physical domain | $E$, ground | $B$, ground |
+|---|---|---|---|---|
+| 0.286 | 0.0085 | 0.14 | 2.0 | 0.29 |
+| 1.430 | 0.50 | 1.2 | 4.5 | 3.6 |
+| 2.860 | 1.0 | 0.28 | 2.1 | 1.5 |
+
+- The reference has $E \sim 10^6$ V/km in the air (charge of the sheet current in the PML, as in case_20),
+  so the "physical domain" columns are dominated by the air; the ground columns answer the question.
+- With 3 stations the boundary data are a plane: up to 1800 nT in the corners against 280 nT in the
+  reference (tab "Boundary data" of ParaView), and the ground fields are several times too large.
+  $B_z$ at the stations differs from the measured one by 27 % (the mismatch $B_z - \overline B_z$ of the notes).
+- An earlier trial with 36 stations (data every 1000 steps, another reference current) gave a ground error of 20 % at the surface.
