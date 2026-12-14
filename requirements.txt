@@ -1,5 +1,6 @@
 # Python dependencies of the .py scripts and of src/build_library.sh.
-# Tested with numpy 2.5.4, matplotlib 3.11.2, h5py 3.16.0, PyQt6 6.12.0, cuda-toolkit 13.2.2 (Python 3.12).
+# Tested with numpy 2.5.4, matplotlib 3.11.2, h5py 3.16.0, scipy 1.18.1, pillow 13.0.0, PyQt6 6.12.0, cuda-toolkit 13.2.2 (Python 3.12).
+# install.sh creates the venv and installs this file.
 # numpy >= 2 is needed for the float32 arithmetic in CreateSource.py (NEP 50 promotion rules).
 numpy>=2.0
 matplotlib>=3.3
@@ -7,6 +8,8 @@ matplotlib>=3.3
 h5py>=3.0
 # Nearest-point search that puts case_3_fennoscandia_pml_pec/data/conduct.json on the grid (tested with 1.18.1).
 scipy>=1.9
+# Image.Palette.ADAPTIVE (Pillow >= 9.1) writes the animated GIF of case_0_gradient/postprocess.py.
+pillow>=9.1
 # Qt backend, so matplotlib can open plot windows also when Python has no tkinter.
 PyQt6
 # CUDA compiler (nvcc) for src/build_library.sh, used when no nvcc is on PATH. CUDA 13 needs NVIDIA driver >= 580.
@@ -16,3 +19,8 @@ cuda-toolkit[nvcc,cudart]==13.2.*
 # Both build from source.
 # gprMax @ git+https://github.com/gprMax/gprMax.git@809529fae8975cfac8cfae8b3cb3d5140a69904c
 # pycuda==2026.1
+# test_hpc/invert_matrices.py times the GPU with CuPy when it is installed and skips the GPU part otherwise (commented out):
+# on HPsp it is in hpc/container_gpu.def.
+# cupy-cuda13x==14.2.0
+# Not installable with pip: ParaView (pvbatch, paraview and vtkmodules in the paraview_state.py scripts), NVIDIA driver (nvidia-smi),
+# LaTeX (text.usetex in the figure scripts), wget (case_22_IMAGE_magnetometers/download_IMAGE_magnetometer_data.sh).
