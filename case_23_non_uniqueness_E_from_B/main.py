@@ -205,6 +205,8 @@ def run(run_number, first_run_samples):
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=(conductivity,) * 3,
         relative_permittivity=(relative_permittivity,) * 3,
+        face_types={face: "pml" for face in fdtd.face_names},
+        face_data={},
         before_magnetic_update=before_magnetic_update,
         after_magnetic_update=after_magnetic_update,
         add_sources=add_sources,

@@ -1,6 +1,7 @@
 #ifndef SIMULATION_CUH
 #define SIMULATION_CUH
 #include "kernels.cuh"
+#include <algorithm>
 #include <initializer_list>
 #include <math.h>
 #include <stdio.h>
@@ -22,8 +23,18 @@ inline size_t blocks_for(size_t thread_count)
   return (thread_count + threads_per_block - 1) / threads_per_block;
 }
 
-// Order of the calls: set_vacuum, set_pml and set_grid, then set_conductivity and set_relative_permittivity
-// for the three axes, prepare_time_stepping, then the time steps. Every parameter comes from the caller.
+// Order of the calls: set_vacuum, set_pml, set_boundary_conditions and set_grid, then set_conductivity and
+// set_relative_permittivity for the three axes, prepare_time_stepping, then the time steps. Every parameter
+// comes from the caller.
+//
+// The domain is a box with six faces, numbered 0 to 5: x low, x high, y low, y high, z low, z high (the
+// low face of an axis is at index 0, the high face at the last index). Face type 0, perfect electric
+// conductor behind pml_layer_count CPML layers: the layers are the first and last pml_layer_count node
+// layers of the axis and the outer node layer holds E tangential = 0. Face type 1, perfect magnetic
+// conductor with data (set_tangential_magnetic_field): the first (low face) or last (high face) node layer
+// of the axis is a ghost layer with E tangential = 0 that the solution never uses; the wall is the E node
+// plane next to it (index 1, or node_count - 2) and the data are the tangential H in the half cell
+// between the ghost layer and the wall.
 class simulation
 {
 public:
@@ -44,7 +55,7 @@ public:
           Ex_pml_memory_in_z_layers_device, Ey_pml_memory_in_z_layers_device,
           Hx_pml_memory_in_z_layers_device, Hy_pml_memory_in_z_layers_device,
           memory_decay_E_device, derivative_weight_E_device, memory_decay_H_device, derivative_weight_H_device,
-          current_density_device})
+          current_density_device, face_data_device})
       cudaFree(device_array);
     cudaStreamDestroy(stream);
   }
@@ -72,6 +83,18 @@ public:
     this->pml_kappa_max = pml_kappa_max;
     this->pml_sigma_max_factor = pml_sigma_max_factor;
     pml_is_set = true;
+  }
+
+  // face_types: 6 values, 0 for a PML face, 1 for a PMC face
+  void set_boundary_conditions(const int *face_types)
+  {
+    for (int face = 0; face < 6; face++)
+    {
+      if (face_types[face] != 0 && face_types[face] != 1)
+        exit_with_error("set_boundary_conditions: face types are 0 (PML) or 1 (PMC).");
+      face_is_pmc[face] = face_types[face] == 1;
+    }
+    boundary_conditions_are_set = true;
   }
 
   void set_grid(real cell_size, real time_step, size_t node_count_x, size_t node_count_y, size_t node_count_z)
@@ -118,6 +141,8 @@ public:
       exit_with_error("prepare_time_stepping: call set_vacuum first.");
     if (!pml_is_set)
       exit_with_error("prepare_time_stepping: call set_pml first.");
+    if (!boundary_conditions_are_set)
+      exit_with_error("prepare_time_stepping: call set_boundary_conditions first.");
     for (int axis = 0; axis < 3; axis++)
       if (conductivity_at_E[axis].empty() || relative_permittivity_at_E[axis].empty())
         exit_with_error("prepare_time_stepping: call set_conductivity and set_relative_permittivity for every axis first.");
@@ -145,17 +170,20 @@ public:
         Hx_device, Hz_device, Ex_device, Ez_device,
         Hx_pml_memory_in_y_layers_device, Hz_pml_memory_in_y_layers_device,
         memory_decay_H_device, derivative_weight_H_device, pml_layer_count, H_curl_E_coefficient, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer,
+        !face_is_pmc[2], !face_is_pmc[3]);
     add_pml_correction_to_H_in_x_layers<<<blocks_for(pml_memory_size_x), threads_per_block, 0, stream>>>(
         Hy_device, Hz_device, Ey_device, Ez_device,
         Hy_pml_memory_in_x_layers_device, Hz_pml_memory_in_x_layers_device,
         memory_decay_H_device, derivative_weight_H_device, pml_layer_count, H_curl_E_coefficient, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer,
+        !face_is_pmc[0], !face_is_pmc[1]);
     add_pml_correction_to_H_in_z_layers<<<blocks_for(pml_memory_size_z), threads_per_block, 0, stream>>>(
         Hx_device, Hy_device, Ex_device, Ey_device,
         Hx_pml_memory_in_z_layers_device, Hy_pml_memory_in_z_layers_device,
         memory_decay_H_device, derivative_weight_H_device, pml_layer_count, H_curl_E_coefficient, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer,
+        !face_is_pmc[4], !face_is_pmc[5]);
   }
 
   void update_electric_field()
@@ -175,19 +203,22 @@ public:
         Ex_pml_memory_in_y_layers_device, Ez_pml_memory_in_y_layers_device,
         memory_decay_E_device, derivative_weight_E_device,
         Ex_curl_H_coefficient_device, Ez_curl_H_coefficient_device, pml_layer_count, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory);
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory,
+        !face_is_pmc[2], !face_is_pmc[3]);
     add_pml_correction_to_E_in_z_layers<<<blocks_for(pml_memory_size_z), threads_per_block, 0, stream>>>(
         Hx_device, Hy_device, Ex_device, Ey_device,
         Ex_pml_memory_in_z_layers_device, Ey_pml_memory_in_z_layers_device,
         memory_decay_E_device, derivative_weight_E_device,
         Ex_curl_H_coefficient_device, Ey_curl_H_coefficient_device, pml_layer_count, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory);
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory,
+        !face_is_pmc[4], !face_is_pmc[5]);
     add_pml_correction_to_E_in_x_layers<<<blocks_for(pml_memory_size_x), threads_per_block, 0, stream>>>(
         Hy_device, Hz_device, Ey_device, Ez_device,
         Ey_pml_memory_in_x_layers_device, Ez_pml_memory_in_x_layers_device,
         memory_decay_E_device, derivative_weight_E_device,
         Ey_curl_H_coefficient_device, Ez_curl_H_coefficient_device, pml_layer_count, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer,
+        !face_is_pmc[0], !face_is_pmc[1]);
   }
 
   // Current density J (A/m^2) at n+1/2 on the edges of one component (axis 0, 1, 2 for x, y, z)
@@ -210,6 +241,31 @@ public:
         E_component_device[axis], curl_H_coefficient_device[axis], current_density_device, cell_size,
         node_count_x, node_count_y, node_count_z, first_i, first_j, first_k,
         box_node_count_x, box_node_count_y, box_node_count_z);
+  }
+
+  // Data of a PMC face (type 1): the tangential H in the half cell outside the wall at t_{n+1/2}, to be
+  // called after the update of H of step n and before the update of E. The two components are the
+  // H components along the two other axes (Hy, Hz for an x face; Hx, Hz for a y face; Hx, Hy for a z
+  // face), each one value per node of the plane of the face, the lower axis fastest. The values replace
+  // the ones the update of H gave in the slab, except for the components that stay 0 on the outer faces.
+  void set_tangential_magnetic_field(int face, const real *first_component, const real *second_component)
+  {
+    if (face < 0 || face > 5 || !face_is_pmc[face])
+      exit_with_error("set_tangential_magnetic_field: the face is not a PMC face.");
+    const size_t face_axis = face / 2;
+    const size_t first_plane_axis = face_axis == 0 ? 1 : 0;
+    const size_t second_plane_axis = face_axis == 2 ? 1 : 2;
+    const size_t plane_node_count = node_count_along(first_plane_axis) * node_count_along(second_plane_axis);
+    const size_t slab_index = face % 2 == 0 ? 0 : node_count_along(face_axis) - 2;
+    cudaMemcpyAsync(face_data_device, first_component, plane_node_count * bytes_per_real, cudaMemcpyHostToDevice, stream);
+    cudaMemcpyAsync(face_data_device + plane_node_count, second_component, plane_node_count * bytes_per_real,
+                    cudaMemcpyHostToDevice, stream);
+    cudaStreamSynchronize(stream); // the caller may overwrite the arrays on return
+    real *const H_component_device[] = {Hx_device, Hy_device, Hz_device};
+    set_tangential_magnetic_field_kernel<<<blocks_for(plane_node_count), threads_per_block, 0, stream>>>(
+        H_component_device[first_plane_axis], H_component_device[second_plane_axis],
+        face_data_device, face_data_device + plane_node_count, face_axis, slab_index,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
   }
 
   // field 0 to 5: Ex, Ey, Ez, Hx, Hy, Hz; destination: one value per node, i fastest
@@ -256,6 +312,8 @@ private:
                                  &Hx_pml_memory_in_z_layers_device, &Hy_pml_memory_in_z_layers_device})
       *memory_device = allocate_zeros_on_device(pml_memory_size_z);
     cudaMalloc((void **)&current_density_device, node_count * bytes_per_real);
+    const size_t largest_face_node_count = std::max({node_count_x * node_count_y, node_count_y * node_count_z, node_count_x * node_count_z});
+    cudaMalloc((void **)&face_data_device, 2 * largest_face_node_count * bytes_per_real);
   }
 
   // CPML grading along the layers of every axis, at the E depths (integer, 0 on the outer face)
@@ -314,9 +372,9 @@ private:
     for (size_t i = 0; i < node_count_x - 1; i++)
     {
       real value;
-      if (i < pml_layer_count)
+      if (i < pml_layer_count && !face_is_pmc[0])
         value = 1.0 / (cell_size * kappa_at_E_depth[i]);
-      else if (i >= node_count_x - pml_layer_count)
+      else if (i >= node_count_x - pml_layer_count && !face_is_pmc[1])
       {
         value = 1.0 / (cell_size * kappa_at_E_depth[depth_from_high_face]);
         depth_from_high_face = depth_from_high_face - 1;
@@ -385,7 +443,9 @@ private:
   bool grid_is_set = false;
   bool vacuum_is_set = false;
   bool pml_is_set = false;
+  bool boundary_conditions_are_set = false;
   bool time_stepping_is_prepared = false;
+  bool face_is_pmc[6] = {false, false, false, false, false, false};
 
   double vacuum_permeability = 0;
   double vacuum_permittivity = 0;
@@ -446,5 +506,6 @@ private:
   real *Hy_pml_memory_in_z_layers_device = nullptr;
 
   real *current_density_device = nullptr;
+  real *face_data_device = nullptr;
 };
 #endif // SIMULATION_CUH

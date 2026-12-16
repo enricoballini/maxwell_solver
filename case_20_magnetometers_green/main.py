@@ -367,6 +367,8 @@ if __name__ == "__main__":
             ground_conductivity, domain_shape, air_conductivity, pml_size
         ),
         relative_permittivity=(relative_permittivity,) * 3,
+        face_types={face: "pml" for face in fdtd.face_names},
+        face_data={},
     )
     simulate_sheet_current = functools.partial(
         simulate,

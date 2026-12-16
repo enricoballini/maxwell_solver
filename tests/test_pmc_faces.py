@@ -1,0 +1,233 @@
+"""PMC faces with data: a box whose faces are PML or PMC, driven on its PMC faces by the exact H of a
+larger all-PML reference run, gives the reference solution inside the box (the PMC data are the
+tangential H of the half cell outside the wall, src/simulation.cuh). Rebuild the solver with
+src/build_library.sh first."""
+
+import math
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src import fdtd, time_stepping
+from utils import preprocess
+
+speed_of_light = 299792458
+vacuum_permeability = 4 * math.pi * 1e-7
+vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability
+cell_size = 10e3
+time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)
+step_count = 100
+sample_steps = (30, 60, step_count)
+pml_layer_count = 4
+box_domain_shape = (10, 9, 8)  # cells between the layers of the box
+# nodes between the PML of the reference and the outer layer of the box
+free_node_count = 4
+source_length = 3  # nodes
+source_peak_step = 35
+source_width = 10  # steps
+source_amplitude = 1e5  # A
+largest_allowed_error = 1e-6  # relative to the largest field value of the reference
+
+cases = {
+    "x_low": ["x_low"],
+    "x_high": ["x_high"],
+    "y_low": ["y_low"],
+    "y_high": ["y_high"],
+    "z_low": ["z_low"],
+    "z_high": ["z_high"],
+    "x_low and y_low": ["x_low", "y_low"],
+    "x_high and z_high": ["x_high", "z_high"],
+    "all six faces": list(fdtd.face_names),
+}
+
+
+def create_materials(grid_shape):
+    """Ground with random variations in the lower half, random permittivity, per axis."""
+    random_generator = np.random.default_rng(0)
+    ground = np.zeros(grid_shape)
+    ground[:, :, : grid_shape[2] // 2] = 0.01
+    conductivity = tuple(
+        ground * random_generator.uniform(0.5, 1.5, grid_shape) for _ in range(3)
+    )
+    relative_permittivity = tuple(
+        random_generator.uniform(1, 4, grid_shape) for _ in range(3)
+    )
+    return conductivity, relative_permittivity
+
+
+def run_box(
+    face_types, face_data, grid_shape, materials, add_sources, after_magnetic_update
+):
+    layer_counts = preprocess.count_boundary_layers(face_types, pml_layer_count)
+    time_stepping.run_simulation(
+        cell_size=cell_size,
+        time_step=time_step,
+        vacuum_permeability=vacuum_permeability,
+        vacuum_permittivity=vacuum_permittivity,
+        step_count=step_count,
+        grid_shape=grid_shape,
+        domain_lengths=tuple(
+            cell_size * (count - sum(layer_counts[axis]))
+            for axis, count in zip("xyz", grid_shape)
+        ),
+        pml_layer_count=pml_layer_count,
+        alpha_max=1e-8,
+        first_ex_edge_with_pml_memory=0,
+        pml_grading_order=3,
+        pml_alpha_grading_order=1,
+        pml_kappa_max=1,
+        pml_sigma_max_factor=0.8,
+        conductivity=materials[0],
+        relative_permittivity=materials[1],
+        face_types=face_types,
+        face_data=face_data,
+        before_magnetic_update=time_stepping.do_nothing,
+        after_magnetic_update=after_magnetic_update,
+        add_sources=add_sources,
+    )
+
+
+def create_source_hook(position, current_axis, pulse):
+    """Hook add_sources: a current of source_length nodes along current_axis around position."""
+    first_node = list(position)
+    first_node[current_axis] -= source_length // 2
+    shape = [1, 1, 1]
+    shape[current_axis] = source_length
+
+    def add_sources(simulation, step):
+        fdtd.add_current_density(
+            simulation,
+            "xyz"[current_axis],
+            first_node,
+            np.full(shape, pulse[step] / cell_size**2),
+        )
+
+    return add_sources
+
+
+def compare_box_with_reference(pmc_faces):
+    """Largest difference between the box and the reference inside the box, relative to the
+    largest field value of the reference, over the sample steps, E and H."""
+    face_types = {
+        face: "pmc" if face in pmc_faces else "pml" for face in fdtd.face_names
+    }
+    box_shape = preprocess.compute_grid_shape(
+        box_domain_shape, face_types, pml_layer_count
+    )
+    # the reference is the box inside a larger all-PML grid, with extra nodes outside the PMC faces
+    extra_nodes = pml_layer_count + free_node_count
+    extra_low = [extra_nodes if f"{axis}_low" in pmc_faces else 0 for axis in "xyz"]
+    extra_high = [extra_nodes if f"{axis}_high" in pmc_faces else 0 for axis in "xyz"]
+    reference_shape = tuple(
+        count + low + high for count, low, high in zip(box_shape, extra_low, extra_high)
+    )
+    box_in_reference = tuple(
+        slice(low, low + count) for low, count in zip(extra_low, box_shape)
+    )
+    materials = create_materials(reference_shape)
+
+    # the source lies in the free nodes beyond the first PMC face, at the middle of the other axes
+    first_face = pmc_faces[0]
+    face_axis = "xyz".index(first_face[0])
+    source_position = [count // 2 + 1 for count in reference_shape]
+    if first_face.endswith("low"):
+        source_position[face_axis] = extra_low[face_axis] - free_node_count // 2
+    else:
+        source_position[face_axis] = (
+            extra_low[face_axis] + box_shape[face_axis] + free_node_count // 2
+        )
+    current_axis = 0 if face_axis != 0 else 1
+    pulse = source_amplitude * np.exp(
+        -(((np.arange(step_count) + 0.5 - source_peak_step) / source_width) ** 2)
+    )
+
+    magnetic_history = []  # H^{n+1/2} of every step of the reference
+    reference_samples = {}
+
+    def keep_reference(simulation, step):
+        magnetic_field = time_stepping.read_vector_field(simulation, "H")
+        magnetic_history.append(magnetic_field)
+        if step in sample_steps:
+            reference_samples[step] = (
+                time_stepping.read_vector_field(simulation, "E")[
+                    (slice(None), *box_in_reference)
+                ],
+                magnetic_field[(slice(None), *box_in_reference)],
+            )
+
+    run_box(
+        {face: "pml" for face in fdtd.face_names},
+        {},
+        reference_shape,
+        materials,
+        create_source_hook(source_position, current_axis, pulse),
+        keep_reference,
+    )
+
+    def create_face_data(face):
+        axis = "xyz".index(face[0])
+        first_axis, second_axis = [other for other in range(3) if other != axis]
+        slab_in_box = 0 if face.endswith("low") else box_shape[axis] - 2
+        index = list(box_in_reference)
+        index[axis] = slab_in_box + extra_low[axis]
+
+        def data(step):
+            magnetic_field = magnetic_history[step]
+            return (
+                magnetic_field[first_axis][tuple(index)],
+                magnetic_field[second_axis][tuple(index)],
+            )
+
+        return data
+
+    box_samples = {}
+
+    def keep_box(simulation, step):
+        if step in sample_steps:
+            box_samples[step] = (
+                time_stepping.read_vector_field(simulation, "E"),
+                time_stepping.read_vector_field(simulation, "H"),
+            )
+
+    run_box(
+        face_types,
+        {face: create_face_data(face) for face in pmc_faces},
+        box_shape,
+        tuple(
+            tuple(array[box_in_reference] for array in axis_materials)
+            for axis_materials in materials
+        ),
+        time_stepping.do_nothing,
+        keep_box,
+    )
+
+    # from wall to wall (nodes 1 ... N - 2) on the PMC axes, the whole grid on the PML axes
+    compared = []
+    for axis, node_count in zip("xyz", box_shape):
+        first = 1 if f"{axis}_low" in pmc_faces else 0
+        last = node_count - 1 if f"{axis}_high" in pmc_faces else node_count
+        compared.append(slice(first, last))
+    largest_error = 0.0
+    for step in sample_steps:
+        for reference_field, box_field in zip(
+            reference_samples[step], box_samples[step]
+        ):
+            difference = np.abs(
+                reference_field[(slice(None), *compared)]
+                - box_field[(slice(None), *compared)]
+            ).max()
+            largest_error = max(
+                largest_error, difference / np.abs(reference_field).max()
+            )
+    return largest_error
+
+
+if __name__ == "__main__":
+    for case_name, case_faces in cases.items():
+        error = compare_box_with_reference(case_faces)
+        print(
+            f"PMC on {case_name:<18} {error:.1e}  "
+            f"{'OK' if error < largest_allowed_error else 'FAILED'}"
+        )

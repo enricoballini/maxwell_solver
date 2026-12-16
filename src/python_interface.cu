@@ -22,6 +22,11 @@ extern "C"
                                       pml_sigma_max_factor);
     }
 
+    void set_boundary_conditions(void *handle, const int *face_types)
+    {
+        simulation_at(handle).set_boundary_conditions(face_types);
+    }
+
     void set_grid(void *handle, real cell_size, real time_step, size_t node_count_x, size_t node_count_y,
                   size_t node_count_z)
     {
@@ -52,6 +57,12 @@ extern "C"
     {
         simulation_at(handle).add_current_density(axis, first_i, first_j, first_k, box_node_count_x, box_node_count_y,
                                                   box_node_count_z, current_density);
+    }
+
+    void set_tangential_magnetic_field(void *handle, int face, const real *first_component,
+                                       const real *second_component)
+    {
+        simulation_at(handle).set_tangential_magnetic_field(face, first_component, second_component);
     }
 
     void copy_field_to_host(void *handle, int field, real *destination)

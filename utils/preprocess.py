@@ -24,6 +24,30 @@ def interpolate_source_current_on_dual_grid(
     ]
 
 
+def count_boundary_layers(face_types, pml_layer_count):
+    """Node layers outside the domain on the low and high side of each axis: {"x": (low, high), ...}.
+
+    pml_layer_count on a "pml" face, 1 on a "pmc" face (the outer layer that holds no solution).
+    face_types: dict from "x_low", "x_high", ..., "z_high" to "pml" or "pmc".
+    """
+    return {
+        axis: tuple(
+            pml_layer_count if face_types[f"{axis}_{side}"] == "pml" else 1
+            for side in ("low", "high")
+        )
+        for axis in "xyz"
+    }
+
+
+def compute_grid_shape(domain_shape, face_types, pml_layer_count):
+    """Nodes along x, y, z: domain_shape (cells between the layers) plus the boundary layers."""
+    layer_counts = count_boundary_layers(face_types, pml_layer_count)
+    return tuple(
+        cell_count + sum(layer_counts[axis])
+        for axis, cell_count in zip("xyz", domain_shape)
+    )
+
+
 def check_domain_lengths(domain_lengths, cell_size):
     """Stops unless every domain length (m) along x, y, z is a whole number of cells."""
     for axis, domain_length in zip("xyz", domain_lengths):

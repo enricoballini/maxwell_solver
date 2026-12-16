@@ -13,6 +13,8 @@ _fortran_ordered_float32_array = np.ctypeslib.ndpointer(
     dtype=np.float32, flags="F_CONTIGUOUS"
 )
 _axis_indices = {"x": 0, "y": 1, "z": 2}
+face_names = ("x_low", "x_high", "y_low", "y_high", "z_low", "z_high")
+_face_type_codes = {"pml": 0, "pmc": 1}
 _field_indices = {"Ex": 0, "Ey": 1, "Ez": 2, "Hx": 3, "Hy": 4, "Hz": 5}
 for _function_name, _argument_types in {
     "create_simulation": [],
@@ -24,6 +26,10 @@ for _function_name, _argument_types in {
         ctypes.c_float,
         ctypes.c_size_t,
         *[ctypes.c_double] * 4,
+    ],
+    "set_boundary_conditions": [
+        ctypes.c_void_p,
+        np.ctypeslib.ndpointer(dtype=np.int32, flags="C_CONTIGUOUS"),
     ],
     "set_grid": [
         ctypes.c_void_p,
@@ -47,6 +53,12 @@ for _function_name, _argument_types in {
         ctypes.c_void_p,
         ctypes.c_int,
         *[ctypes.c_size_t] * 6,
+        _fortran_ordered_float32_array,
+    ],
+    "set_tangential_magnetic_field": [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        _fortran_ordered_float32_array,
         _fortran_ordered_float32_array,
     ],
     "copy_field_to_host": [
@@ -95,6 +107,23 @@ def set_pml(
         float(alpha_grading_order),
         float(kappa_max),
         float(sigma_max_factor),
+    )
+
+
+def set_boundary_conditions(simulation, face_types):
+    """face_types: dict from every name of face_names to "pml" or "pmc".
+
+    The domain is a box. A "pml" face has the PML layers of set_pml; the outermost node layer is a
+    perfect electric conductor. A "pmc" face is a perfect magnetic conductor with the data of
+    set_tangential_magnetic_field, with one outer node layer that the solution does not use.
+    """
+    if set(face_types) != set(face_names):
+        raise ValueError(f"face_types: one type for each of {face_names}")
+    _library.set_boundary_conditions(
+        simulation,
+        np.array(
+            [_face_type_codes[face_types[name]] for name in face_names], dtype=np.int32
+        ),
     )
 
 
@@ -155,6 +184,26 @@ def add_current_density(simulation, axis, first_node, current_density):
         *current_density.shape,
         current_density,
     )
+
+
+def set_tangential_magnetic_field(simulation, face, first_component, second_component):
+    """Data H (A/m) at t_{n+1/2} on the PMC face face (a name of face_names), after the update of H of
+    step n. The components are H along the two other axes in increasing order (Hy, Hz for an x face;
+    Hx, Hz for a y face; Hx, Hy for a z face), each one value per node of the plane of the face."""
+    face_index = face_names.index(face)
+    node_counts = _node_counts(simulation)
+    plane_shape = tuple(
+        count for axis, count in enumerate(node_counts) if axis != face_index // 2
+    )
+    components = [
+        np.asfortranarray(component, dtype=np.float32)
+        for component in (first_component, second_component)
+    ]
+    if any(component.shape != plane_shape for component in components):
+        raise ValueError(
+            f"set_tangential_magnetic_field: arrays of shape {plane_shape}"
+        )
+    _library.set_tangential_magnetic_field(simulation, face_index, *components)
 
 
 def read_field(simulation, field_name):

@@ -38,6 +38,7 @@ fdtd.set_pml(
     kappa_max=1,
     sigma_max_factor=0.8,
 )
+fdtd.set_boundary_conditions(simulation, {name: "pml" for name in fdtd.face_names})
 fdtd.set_grid(simulation, delX, delT, (Nx, Ny, Nz))
 for axis in "xyz":
     fdtd.set_conductivity(simulation, axis, sigma)

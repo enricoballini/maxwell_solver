@@ -22,6 +22,8 @@ def run_simulation(
     pml_sigma_max_factor,
     conductivity,
     relative_permittivity,
+    face_types,
+    face_data,
     before_magnetic_update,
     after_magnetic_update,
     add_sources,
@@ -31,14 +33,23 @@ def run_simulation(
     Each hook is called as hook(simulation, n). before_magnetic_update sees E^n, H^{n-1/2};
     after_magnetic_update sees E^n, H^{n+1/2}; add_sources adds J^{n+1/2} after the electric
     update. domain_lengths (m): x, y, z between the PML layers, checked against cell_size.
+    face_types: dict from every name of fdtd.face_names to "pml" or "pmc" (fdtd.set_boundary_conditions);
+    the grid has pml_layer_count node layers on a "pml" face and one on a "pmc" face.
+    face_data: dict from the name of every "pmc" face to a function data(n) that gives the
+    tangential H (A/m) of that face at t_{n+1/2} as the pair of arrays of
+    fdtd.set_tangential_magnetic_field; it is set after the update of H, so the hooks
+    after_magnetic_update and the electric update see it.
     conductivity (S/m) and relative_permittivity: one value per axis (x, y, z), each a number
     or an array on the grid. time_step (s) is checked against the CFL limit.
     vacuum_permeability (H/m) and vacuum_permittivity (F/m): mu_0 and epsilon_0.
-    PML: pml_layer_count node layers on every side; sigma and kappa grow with the depth as a
+    PML: pml_layer_count node layers on every "pml" face; sigma and kappa grow with the depth as a
     polynomial of order pml_grading_order, up to pml_kappa_max and
     sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 cell_size); alpha grows
     as a polynomial of order pml_alpha_grading_order, up to alpha_max (S/m).
     """
+    pmc_faces = [name for name in fdtd.face_names if face_types[name] == "pmc"]
+    if set(face_data) != set(pmc_faces):
+        raise ValueError(f"face_data: one function for each PMC face, {pmc_faces}")
     preprocess.check_domain_lengths(domain_lengths, cell_size)
     preprocess.check_alpha_max(alpha_max)
     preprocess.check_time_step(
@@ -60,6 +71,7 @@ def run_simulation(
         pml_kappa_max,
         pml_sigma_max_factor,
     )
+    fdtd.set_boundary_conditions(simulation, face_types)
     fdtd.set_grid(simulation, cell_size, time_step, grid_shape)
     for axis, axis_conductivity, axis_relative_permittivity in zip(
         "xyz", conductivity, relative_permittivity
@@ -71,6 +83,8 @@ def run_simulation(
         before_magnetic_update(simulation, step)
         fdtd.update_magnetic_field(simulation)
         fdtd.add_pml_correction_to_magnetic_field(simulation)
+        for name in pmc_faces:
+            fdtd.set_tangential_magnetic_field(simulation, name, *face_data[name](step))
         after_magnetic_update(simulation, step)
         if step == step_count:
             break

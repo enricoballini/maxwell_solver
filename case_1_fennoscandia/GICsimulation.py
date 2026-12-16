@@ -118,6 +118,8 @@ time_stepping.run_simulation(
     pml_sigma_max_factor=0.8,
     conductivity=(sigma_sx, sigma_sy, sigma_sz),
     relative_permittivity=(eps_infx, eps_infy, eps_infz),
+    face_types={face: "pml" for face in fdtd.face_names},
+    face_data={},
     before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
         step_count=timeSteps,
         progress_interval=progress_interval,

@@ -154,6 +154,8 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
+        face_types={face: "pml" for face in fdtd.face_names},
+        face_data={},
         before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
             progress_interval=progress_interval,
