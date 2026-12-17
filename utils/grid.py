@@ -1,21 +1,39 @@
 """Grid size = physical domain + the boundary layers each face type adds."""
 
-import types
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class Grid:
     cell_size: float  # m
-    domain_shape: tuple  # cells along x, y, z between the boundary layers
-    face_types: dict  # from "x_low", "x_high", ..., "z_high" to "pml" or "pmc"
+    domain_xyz_lengths: tuple  # m, along x, y, z between the boundary layers
+    boundary_condition_x_low: str  # "pml" or "pmc", same for the five other faces
+    boundary_condition_x_high: str
+    boundary_condition_y_low: str
+    boundary_condition_y_high: str
+    boundary_condition_z_low: str
+    boundary_condition_z_high: str
     pml_layer_count: int  # node layers outside every PML face, along its normal
 
     def __post_init__(self):
-        object.__setattr__(self, "domain_shape", tuple(self.domain_shape))
-        object.__setattr__(
-            self, "face_types", types.MappingProxyType(dict(self.face_types))
-        )
+        object.__setattr__(self, "domain_xyz_lengths", tuple(self.domain_xyz_lengths))
+
+    @property
+    def boundary_condition_per_face(self):
+        """Dict from "x_low", "x_high", ..., "z_high" to "pml" or "pmc"."""
+        return {
+            "x_low": self.boundary_condition_x_low,
+            "x_high": self.boundary_condition_x_high,
+            "y_low": self.boundary_condition_y_low,
+            "y_high": self.boundary_condition_y_high,
+            "z_low": self.boundary_condition_z_low,
+            "z_high": self.boundary_condition_z_high,
+        }
+
+    @property
+    def domain_shape(self):
+        """Cells along x, y, z between the boundary layers."""
+        return tuple(round(length / self.cell_size) for length in self.domain_xyz_lengths)
 
     @property
     def layer_counts(self):
@@ -26,7 +44,7 @@ class Grid:
         return {
             axis: tuple(
                 self.pml_layer_count
-                if self.face_types[f"{axis}_{side}"] == "pml"
+                if self.boundary_condition_per_face[f"{axis}_{side}"] == "pml"
                 else 1
                 for side in ("low", "high")
             )

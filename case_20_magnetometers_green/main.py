@@ -360,7 +360,7 @@ if __name__ == "__main__":
             ground_conductivity, air_conductivity, domain.grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types=domain.grid.face_types,
+        boundary_condition_per_face=domain.grid.boundary_condition_per_face,
         face_data={},
         progress_interval=progress_interval,
     )

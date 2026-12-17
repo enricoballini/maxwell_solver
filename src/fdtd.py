@@ -109,19 +109,19 @@ def set_pml(
     )
 
 
-def set_boundary_conditions(simulation, face_types):
-    """face_types: dict from every name of face_names to "pml" or "pmc".
+def set_boundary_conditions(simulation, boundary_condition_per_face):
+    """boundary_condition_per_face: dict from every name of face_names to "pml" or "pmc".
 
     The domain is a box. A "pml" face has the PML layers of set_pml; the outermost node layer is a
     perfect electric conductor. A "pmc" face is a perfect magnetic conductor with the data of
     set_tangential_magnetic_field, with one outer node layer that the solution does not use.
     """
-    if set(face_types) != set(face_names):
-        raise ValueError(f"face_types: one type for each of {face_names}")
+    if set(boundary_condition_per_face) != set(face_names):
+        raise ValueError(f"boundary_condition_per_face: one type for each of {face_names}")
     _library.set_boundary_conditions(
         simulation,
         np.array(
-            [_face_type_codes[face_types[name]] for name in face_names], dtype=np.int32
+            [_face_type_codes[boundary_condition_per_face[name]] for name in face_names], dtype=np.int32
         ),
     )
 

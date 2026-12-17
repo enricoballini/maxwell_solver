@@ -15,18 +15,13 @@ pml_size = 10  # node layers outside the domain on every PML face, along its nor
 
 # the data on the top face z = 0 (PMC), PML on the other five faces
 ground_grid = grid.Grid(
-    cell_size,
-    domain_shape=tuple(
-        round(length / cell_size)
-        for length in (domain_x_length, domain_y_length, domain_z_length)
-    ),
-    face_types={
-        "x_low": "pml",
-        "x_high": "pml",
-        "y_low": "pml",
-        "y_high": "pml",
-        "z_low": "pml",
-        "z_high": "pmc",
-    },
+    cell_size=cell_size,
+    domain_xyz_lengths=(domain_x_length, domain_y_length, domain_z_length),
+    boundary_condition_x_low="pml",
+    boundary_condition_x_high="pml",
+    boundary_condition_y_low="pml",
+    boundary_condition_y_high="pml",
+    boundary_condition_z_low="pml",
+    boundary_condition_z_high="pmc",
     pml_layer_count=pml_size,
 )

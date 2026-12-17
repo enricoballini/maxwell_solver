@@ -248,7 +248,7 @@ def run_refinement(space_refinement, time_refinement):
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=(conductivity,) * 3,
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types={face: "pml" for face in fdtd.face_names},
+        boundary_condition_per_face={face: "pml" for face in fdtd.face_names},
         face_data={},
         add_sources_hook=add_sources_hook,
         progress_interval=refined_step_count,

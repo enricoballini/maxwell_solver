@@ -22,7 +22,7 @@ def run_simulation(
     pml_sigma_max_factor,
     conductivity,
     relative_permittivity,
-    face_types,
+    boundary_condition_per_face,
     face_data,
     add_sources_hook,
     progress_interval,
@@ -38,7 +38,7 @@ def run_simulation(
     Sources: add_sources_hook(simulation, n) adds J^{n+1/2} after the E update.
 
     Faces:
-    - face_types: each name in fdtd.face_names -> "pml" or "pmc"
+    - boundary_condition_per_face: each name in fdtd.face_names -> "pml" or "pmc"
     - face_data: each "pmc" face -> data(n), its tangential H (A/m) at t_{n+1/2}
     - a "pml" face adds pml_layer_count node layers, a "pmc" face one
 
@@ -49,7 +49,7 @@ def run_simulation(
     sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 cell_size) and
     pml_kappa_max; alpha as depth^pml_alpha_grading_order up to alpha_max (S/m).
     """
-    pmc_faces = [name for name in fdtd.face_names if face_types[name] == "pmc"]
+    pmc_faces = [name for name in fdtd.face_names if boundary_condition_per_face[name] == "pmc"]
     if set(face_data) != set(pmc_faces):
         raise ValueError(f"face_data: one function for each PMC face, {pmc_faces}")
     simulation = fdtd.create_simulation()
@@ -64,7 +64,7 @@ def run_simulation(
         pml_kappa_max,
         pml_sigma_max_factor,
     )
-    fdtd.set_boundary_conditions(simulation, face_types)
+    fdtd.set_boundary_conditions(simulation, boundary_condition_per_face)
     fdtd.set_grid(simulation, cell_size, time_step, grid_shape)
     for axis, axis_conductivity, axis_relative_permittivity in zip(
         "xyz", conductivity, relative_permittivity

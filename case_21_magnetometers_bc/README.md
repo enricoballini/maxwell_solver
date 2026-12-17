@@ -39,13 +39,13 @@ results can be compared:
    ($p = 4$, $\nu = 1$) in space at every measurement time; piecewise linear in time between the measurement times
    and a linear ramp from $\mathbf B = 0$ at $t = 0$ (quiet start, `ramp_start_time`) to the first one.
 4. **Reconstruction**: the ground alone, no ionospheric current, zero fields at $t = 0$. Box of 600 km x 600 km x
-   70 km (six ground layers and the surface plane), `face_types`: top face `pmc`, the five others `pml`. The grid
+   70 km (six ground layers and the surface plane), `boundary_condition_per_face`: top face `pmc`, the five others `pml`. The grid
    is 80 x 80 x 18 nodes: the first 17 layers along $z$ are those of the reference grid, the 18th is the outer layer
    of the PMC face (`src/simulation.cuh`).
 
 ## How the boundary condition is set
 
-`run_simulation(face_types, face_data)`: `face_data["z_high"](n)` gives $H_x$, $H_y$ on the plane $k_g + 1/2$ at
+`run_simulation(boundary_condition_per_face, face_data)`: `face_data["z_high"](n)` gives $H_x$, $H_y$ on the plane $k_g + 1/2$ at
 $t_{n+1/2}$, written after every update of $\mathbf H$, so the update of $E_x$, $E_y$ on the surface plane $k_g$ sees the data.
 The rest of the ground uses nothing above that plane. Test: `tests/test_pmc_faces.py` (a box truncated with PMC faces,
 driven by the exact data of a larger run, reproduces it with error 0).

@@ -338,7 +338,7 @@ if __name__ == "__main__":
             ground_conductivity, air_conductivity, domain.ground_grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types=domain.ground_grid.face_types,
+        boundary_condition_per_face=domain.ground_grid.boundary_condition_per_face,
         face_data={
             "z_high": interpolation.make_boundary_data(
                 data_step_times, boundary_fields, 0.0, time_step

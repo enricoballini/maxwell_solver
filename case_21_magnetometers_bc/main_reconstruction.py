@@ -110,7 +110,7 @@ if __name__ == "__main__":
                     main_reference.air_conductivity,
                     ground_grid,
                 ),
-                face_types=ground_grid.face_types,
+                boundary_condition_per_face=ground_grid.boundary_condition_per_face,
                 face_data={
                     "z_high": interpolation.make_boundary_data(
                         main_reference.measurement_times,

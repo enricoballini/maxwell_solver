@@ -163,7 +163,7 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types=domain.grid.face_types,
+        boundary_condition_per_face=domain.grid.boundary_condition_per_face,
         face_data={},
         add_sources_hook=time_stepping.make_box_current_hook(
             current_axis=current_axis,

@@ -21,7 +21,7 @@ time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)
 step_count = 100
 sample_steps = (30, 60, step_count)
 pml_layer_count = 4
-box_domain_shape = (10, 9, 8)  # cells between the layers of the box
+box_domain_xyz_lengths = (10 * cell_size, 9 * cell_size, 8 * cell_size)  # m, between the layers of the box
 # nodes between the PML of the reference and the outer layer of the box
 free_node_count = 4
 source_length = 3  # nodes
@@ -71,7 +71,7 @@ def run_box(simulation_grid, face_data, materials, add_sources_hook, keep_fields
         kappa_max=1,
         sigma_max_factor=0.8,
     )
-    fdtd.set_boundary_conditions(simulation, simulation_grid.face_types)
+    fdtd.set_boundary_conditions(simulation, simulation_grid.boundary_condition_per_face)
     fdtd.set_grid(simulation, cell_size, time_step, simulation_grid.shape)
     for axis, conductivity, relative_permittivity in zip("xyz", *materials):
         fdtd.set_conductivity(simulation, axis, conductivity)
@@ -110,10 +110,15 @@ def create_source_hook(position, current_axis, pulse):
 def compare_box_with_reference(pmc_faces):
     """Largest difference between the box and the reference inside the box, relative to the
     largest field value of the reference, over the sample steps, E and H."""
-    face_types = {
+    boundary_condition_per_face = {
         face: "pmc" if face in pmc_faces else "pml" for face in fdtd.face_names
     }
-    box_grid = grid.Grid(cell_size, box_domain_shape, face_types, pml_layer_count)
+    box_grid = grid.Grid(
+        cell_size,
+        box_domain_xyz_lengths,
+        **{f"boundary_condition_{face}": bc for face, bc in boundary_condition_per_face.items()},
+        pml_layer_count=pml_layer_count,
+    )
     box_shape = box_grid.shape
     # the reference is the box inside a larger all-PML grid, with extra nodes outside the PMC faces
     extra_nodes = pml_layer_count + free_node_count
@@ -124,9 +129,9 @@ def compare_box_with_reference(pmc_faces):
     )
     reference_grid = grid.Grid(
         cell_size,
-        tuple(count - 2 * pml_layer_count for count in reference_shape),
-        {face: "pml" for face in fdtd.face_names},
-        pml_layer_count,
+        tuple((count - 2 * pml_layer_count) * cell_size for count in reference_shape),
+        **{f"boundary_condition_{face}": "pml" for face in fdtd.face_names},
+        pml_layer_count=pml_layer_count,
     )
     box_in_reference = tuple(
         slice(low, low + count) for low, count in zip(extra_low, box_shape)

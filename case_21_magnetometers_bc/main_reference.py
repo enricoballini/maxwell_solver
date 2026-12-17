@@ -294,7 +294,7 @@ if __name__ == "__main__":
             conductivity=create_conductivity(
                 ground_conductivity, air_conductivity, domain_reference.reference_grid
             ),
-            face_types=domain_reference.reference_grid.face_types,
+            boundary_condition_per_face=domain_reference.reference_grid.boundary_condition_per_face,
             face_data={},
         ),
         add_sources_hook=make_sheet_current_hook(
