@@ -10,8 +10,11 @@ Theory: `notes-umea/03_physics.tex`, paragraph "Time dependency". Every paramete
 
 ```
 ./run.sh                # simulations and inversion, a few minutes on one GPU; output in results/log.txt
-./run_postprocess.sh    # ParaView files; then open results/paraview/fields.pvsm
+./run_postprocess.sh    # superposition, checks (printed), ParaView files; then open results/paraview/fields.pvsm
 ```
+
+`main.py` saves $\mathbf E$ and $\mathbf B$ at the measurement times in one folder per run, `results/reference/`,
+`results/green_00/` ... `results/green_08/`, `results/check/`, as `E_<step>.npy` and `B_<step>.npy`.
 
 ## Domain
 
@@ -120,7 +123,7 @@ The steps of the notes hold on the grid:
 | superposition of shifted Green's functions against the run with the whole rebuilt current | $9\cdot10^{-5}$ ($\mathbf E$), $9\cdot10^{-4}$ ($\mathbf B$) |
 
 The reference is not recovered: the rebuilt current is 7 to 200 times the largest reference current
-(table in `results/log.txt`).
+(table printed by `postprocess.py`).
 
 ## Open problems
 

@@ -1,12 +1,17 @@
 # ruff: noqa: I001
 import glob
 import os
+import sys
 
-import domain_reference  # puts the folder of src and utils on the path
-import main_reconstruction
-import main_reference
 import numpy as np
-from utils import interpolation, preprocess, vtk_files
+
+case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(case_folder, "reference"))
+sys.path.insert(0, os.path.join(case_folder, "reconstruction"))
+import main_reconstruction  # noqa: E402
+import domain_reference  # noqa: E402 puts the folder of src and utils on the path
+import main_reference  # noqa: E402
+from utils import interpolation, preprocess, results, vtk_files  # noqa: E402
 
 # Writes the results of main_reference.py and main_reconstruction.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # Time series at the measurement times:
@@ -40,7 +45,7 @@ for old_file in (
     os.remove(old_file)
 
 ground_conductivity = main_reference.create_ground_conductivity(
-    main_reference.conductivity_file,
+    os.path.join("reference", main_reference.conductivity_file),
     domain_reference.reference_grid,
     main_reference.projection_center_latitude,
     main_reference.projection_center_longitude,
@@ -298,10 +303,13 @@ write_current_series(
     "reference_current", stations["reference_amplitudes"], shape_currents, times
 )
 
-reference_fields = {name: np.load(f"results/{name}_reference.npy") for name in "EB"}
+reference_fields = {
+    name: results.load_field_series("results/reference", name)
+    for name in "EB"
+}
 ground_layers = (..., slice(0, ground_surface_z_index + 1))
 reconstructed_fields = {
-    name: np.load(f"results/{name}_reconstructed.npy")[ground_layers] for name in "EB"
+    name: results.load_field_series("results/reconstruction", name)[ground_layers] for name in "EB"
 }
 reference_boundary = [
     (

@@ -1,15 +1,20 @@
 # ruff: noqa: I001
 import os
+import sys
 
-import domain_reconstruction
-import domain_reference
-import main_reconstruction
-import main_reference
 import numpy as np
-from utils import interpolation
+
+case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(case_folder, "reference"))
+sys.path.insert(0, os.path.join(case_folder, "reconstruction"))
+import domain_reconstruction  # noqa: E402
+import domain_reference  # noqa: E402
+import main_reconstruction  # noqa: E402
+import main_reference  # noqa: E402
+from utils import interpolation, results  # noqa: E402
 
 # Compares the reconstruction with the reference: B at the stations (results/stations.npz) and the difference in
-# the ground, printed as a table.
+# the ground, printed as a table. Run it from this folder after reference/ and reconstruction/.
 
 
 def relative_difference(values, reference_values):
@@ -43,13 +48,32 @@ def ground_values(fields, ground_surface_z_index, field_name, grid):
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    assert main_reconstruction.storing_interval == main_reference.measurement_interval
+    assert main_reconstruction.steps_between_output_saves == main_reference.measurement_interval
 
     reference_grid = domain_reference.reference_grid
     ground_grid = domain_reconstruction.ground_grid
+    # the two runs have the same window and PML, time step, steps and measurement times
+    assert ground_grid.cell_size == reference_grid.cell_size
+    assert ground_grid.shape[:2] == reference_grid.shape[:2]
+    assert ground_grid.pml_layer_count == reference_grid.pml_layer_count
+    assert main_reconstruction.time_step == main_reference.time_step
+    assert main_reconstruction.step_count == main_reference.step_count
+    assert np.array_equal(
+        main_reconstruction.measurement_times, main_reference.measurement_times
+    )
+    assert np.array_equal(
+        main_reconstruction.choose_station_nodes(
+            main_reconstruction.station_count,
+            main_reconstruction.station_seed,
+            ground_grid,
+        ),
+        main_reference.choose_station_nodes(
+            main_reference.station_count, main_reference.station_seed, reference_grid
+        ),
+    )
     cell_size = domain_reconstruction.cell_size
     ground_conductivity = main_reference.create_ground_conductivity(
-        main_reference.conductivity_file,
+        os.path.join("reference", main_reference.conductivity_file),
         reference_grid,
         main_reference.projection_center_latitude,
         main_reference.projection_center_longitude,
@@ -64,9 +88,12 @@ if __name__ == "__main__":
     )
     station_positions = cell_size * (station_nodes + 0.5)  # m from the node (0, 0)
 
-    reference_fields = {name: np.load(f"results/{name}_reference.npy") for name in "EB"}
+    reference_fields = {
+        name: results.load_field_series("results/reference", name)
+        for name in "EB"
+    }
     reconstructed_fields = {
-        name: np.load(f"results/{name}_reconstructed.npy") for name in "EB"
+        name: results.load_field_series("results/reconstruction", name) for name in "EB"
     }
     data, reconstructed_data = (
         np.array(
@@ -89,11 +116,10 @@ if __name__ == "__main__":
         sample_times=main_reference.measurement_times,
         simulated_field=reconstructed_data,
         ramp_start_time=main_reconstruction.ramp_start_time,
-        reference_amplitudes=main_reference.reference_current
-        * main_reference.create_polynomial_pulse(
-            main_reference.measurement_times, main_reference.duration
-        )[:, None]
-        * np.ones(main_reference.shape_count),
+        reference_amplitudes=[
+            main_reference.compute_reference_amplitudes(time)
+            for time in main_reference.measurement_times
+        ],
     )
 
     print(f"station cells (i, j): {station_nodes.tolist()}")

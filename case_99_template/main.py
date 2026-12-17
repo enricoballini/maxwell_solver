@@ -91,9 +91,8 @@ if __name__ == "__main__":
         )
 
         last_step_idx = first_step_idx + steps_between_output_saves
-        np.savez(
-            f"results/fields_{last_step_idx:06d}.npz", step=last_step_idx, E=E, B=B
-        )
+        np.save(f"results/E_{last_step_idx:06d}.npy", E)
+        np.save(f"results/B_{last_step_idx:06d}.npy", B)
         print(f"step {last_step_idx}/{step_count}", flush=True)
 
     solver.delete_simulation(simulation)

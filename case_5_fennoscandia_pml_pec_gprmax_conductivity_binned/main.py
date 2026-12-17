@@ -1,6 +1,5 @@
 import json
 import os
-import time
 
 import h5py
 import numpy as np
@@ -12,6 +11,7 @@ from gprMax.updates.cuda_updates import CUDAUpdates
 # conductivity on every E edge, line current, PML grading, PEC on all faces and snapshot files. Not the same: the PML
 # recursion is gprMax's (HORIPML, not CPML), and it also acts on Ey at j = 0 and Ez at k = 0, which the kernels of
 # case_4 skip.
+# gprMax runs the time loop itself: save_output is called at every step and saves the same files as the other cases.
 
 # problem setup and data: ---------------------------------------------------
 
@@ -49,8 +49,7 @@ soil_labels_file = "data/250x280gem.h5"
 soil_materials_file = "data/cond_250x280_materials.txt"
 
 # output
-steps_between_progress_prints = 1000  # steps
-snapshot_interval = 10_000  # steps
+steps_between_output_saves = 10_000  # steps
 
 
 def create_ground_conductivity():
@@ -76,15 +75,33 @@ def create_conductivity(ground_conductivity):
     return sigma_horizontal, sigma_vertical
 
 
-def create_source(step_count, time_step):
-    """Line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+# source current
+def line_current(time):
+    """Gaussian line current (A) at time."""
     current_peak = 100e3  # A
     current_peak_time = 5  # s
     current_fwhm = 10  # s
+    fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
+    standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
     return current_peak * np.exp(
-        -(((np.arange(step_count) + 0.5) * time_step - current_peak_time) ** 2)
-        / (2 * (current_fwhm / 4 / 2.355) ** 2)
+        -((time - current_peak_time) ** 2) / (2 * standard_deviation**2)
     )
+
+
+def source_current(position, time):
+    """J (A/m^2) at position (x, y, z) and time: the line current along x on the nodes current_indices."""
+    x, y, z = position
+    first_i, last_i, line_j, _, line_k, _ = current_indices
+
+    is_on_line = (
+        (x > first_i * cell_size)
+        & (x < (last_i + 1) * cell_size)
+        & (np.abs(y - line_j * cell_size) < cell_size / 2)
+        & (np.abs(z - line_k * cell_size) < cell_size / 2)
+    )
+    current_density = np.zeros((3, *position.shape[1:]))
+    current_density[0] = line_current(time) / cell_size**2 * is_on_line
+    return current_density
 
 
 def write_geometry_files(sigma_horizontal, sigma_vertical):
@@ -144,12 +161,21 @@ def write_geometry_files(sigma_horizontal, sigma_vertical):
         )
 
 
-def create_scene(source_current):
+def create_scene():
+    # two more steps than step_count: save_output needs H half a step after the last output
+    iteration_count = step_count + 2
+    source_times = (np.arange(iteration_count) + 0.5) * time_step  # s, t_{n+1/2}
+    # current (A) through the cell face of one Ex edge of the line, the same on all of them
+    line_position = cell_size * (np.array(current_indices[::2]) + [0.5, 0, 0])
+    source_series = np.array(
+        [source_current(line_position, time)[0] * cell_size**2 for time in source_times]
+    )
+
     scene = gprMax.Scene()
     scene.add(gprMax.Domain(p1=tuple(n * cell_size for n in domain_cells)))
     scene.add(gprMax.Discretisation(p1=(cell_size, cell_size, cell_size)))
     scene.add(gprMax.TimeStepStabilityFactor(f=0.99))  # gives time_step
-    scene.add(gprMax.TimeWindow(iterations=step_count))
+    scene.add(gprMax.TimeWindow(iterations=iteration_count))
     # 9 cells give the sigma and alpha of case_4 at the same nodes: there the grading goes from node 9 (zero) to node 0
     scene.add(gprMax.PMLThickness(thickness=pml_size - 1))
     scene.add(
@@ -177,14 +203,14 @@ def create_scene(source_current):
             material_database="geometry_materials",
         )
     )
-    # gprMax samples a dipole at (n + 1/2) time_step, the times of source_current:
-    # step n carries source_current[n], as in case_4
+    # gprMax samples a dipole at (n + 1/2) time_step, the times of source_series:
+    # step n carries source_series[n], as in case_4
     scene.add(
         gprMax.Waveform(
             wave_type="user",
             id="line_current",
-            user_values=source_current,
-            user_time=(np.arange(step_count) + 0.5) * time_step,
+            user_values=source_series,
+            user_time=source_times,
             fill_value="extrapolate",
         )
     )
@@ -203,46 +229,43 @@ def create_scene(source_current):
     return scene
 
 
-def save_fields_and_print_progress(updates, iteration):
-    # at the start of gprMax iteration step + 1 the fields are those of case_4 after its step: E^(step+1), H^(step+1/2)
-    global start_time
-    if iteration == 0:
-        start_time = time.time()
-        return
-    step = iteration - 1
-    if step % steps_between_progress_prints == 0:
-        print(
-            f"step {step}/{step_count}, elapsed {time.time() - start_time:.1f} s",
-            flush=True,
-        )
-    if step % snapshot_interval == 0:
-        np.savez(
-            f"results/fields_{step:06d}.npz",
-            step=step,
-            **{
-                name: getattr(updates.grid, f"{name}_dev").get()
-                for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
-            },
-        )
+def read_field(updates, field_names):
+    """The three components field_names from the GPU, shape (3, *grid_shape)."""
+    return np.array([getattr(updates.grid, f"{name}_dev").get() for name in field_names])
+
+
+def save_output(updates, iteration):
+    """Saves E and B at t_m, m = the multiples of steps_between_output_saves, as the other cases.
+
+    At the start of the gprMax iteration m the fields are E^m and H^{m-1/2}; H^{m+1/2} comes at the
+    iteration m + 1, and B = mu_0 (H^{m-1/2} + H^{m+1/2}) / 2.
+    """
+    global previous_H
+    if iteration > 0 and iteration % steps_between_output_saves == 0:
+        np.save(f"results/E_{iteration:06d}.npy", read_field(updates, ["Ex", "Ey", "Ez"]))
+        previous_H = read_field(updates, ["Hx", "Hy", "Hz"])
+    if iteration > 1 and iteration % steps_between_output_saves == 1:
+        last_step_idx = iteration - 1
+        next_H = read_field(updates, ["Hx", "Hy", "Hz"])
+        B = vacuum_permeability * (previous_H + next_H) / 2
+        np.save(f"results/B_{last_step_idx:06d}.npy", B)
+        print(f"step {last_step_idx}/{step_count}", flush=True)
 
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
-    source_current = create_source(step_count, time_step)
-    np.savez("results/source.npz", dt=time_step, g=source_current)
     sigma_horizontal, sigma_vertical = create_conductivity(create_ground_conductivity())
     write_geometry_files(sigma_horizontal, sigma_vertical)
 
     # gprMax has no per-step callback
-    CUDAUpdates.store_snapshots = save_fields_and_print_progress
+    CUDAUpdates.store_snapshots = save_output
     gprMax.run(
-        scenes=[create_scene(source_current)],
+        scenes=[create_scene()],
         outputfile="results/gprmax",
         gpu=[0],
         hide_progress_bars=True,
     )
 
-    print("Elapsed time is %f seconds." % (time.time() - start_time))
     print("Done!")

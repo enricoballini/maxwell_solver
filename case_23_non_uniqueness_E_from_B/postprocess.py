@@ -6,6 +6,7 @@ import main
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
+from src import solver
 from utils import vtk_files
 
 matplotlib.use("Agg")
@@ -13,9 +14,94 @@ plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8
 
 bin_count = 10
 
+# the fields of every snapshot_interval-th step are written for ParaView
+snapshot_interval = 2
 
-def distance_figure(second_run):
-    distances = second_run["distances"]
+# the plane x = main.bump_center[0] of the figures, and the physical domain of the distances
+slice_node_x = domain.node_index(main.bump_center[0])
+physical_region = tuple(
+    slice(
+        domain.node_index(domain.pml_width),
+        domain.node_index(domain.pml_width + domain_length) + 1,
+    )
+    for domain_length in (
+        domain.domain_x_length,
+        domain.domain_y_length,
+        domain.domain_z_length,
+    )
+)
+
+
+def load_field(run_number, field_name, step):
+    return np.load(f"results/run_{run_number}/{field_name}_{step:06d}.npy")
+
+
+def l2_norm(field):
+    """||field||_{L^2} over the physical domain, (component, i, j, k)."""
+    return np.sqrt(domain.cell_size**3) * np.linalg.norm(
+        field[(slice(None), *physical_region)]
+    )
+
+
+def compute_distances():
+    """||E2 - E1||, ||B2 - B1||, ||E1||, ||B1|| at every step, shape (steps, 4)."""
+    distances = []
+    for step in range(1, main.step_count + 1):
+        first_E, first_B = (load_field(1, name, step) for name in "EB")
+        second_E, second_B = (load_field(2, name, step) for name in "EB")
+        distances.append(
+            [
+                l2_norm(second_E - first_E),
+                l2_norm(second_B - first_B),
+                l2_norm(first_E),
+                l2_norm(first_B),
+            ]
+        )
+    return np.array(distances)
+
+
+def compute_potential_gradient_norm():
+    """||grad_h phi||_{L^2} on the E edges of the physical domain."""
+    edge_positions = solver.create_source_node_positions(
+        domain.cell_size, [index for n in domain.grid_shape for index in (0, n - 1)]
+    )
+    return l2_norm(
+        np.array(
+            [
+                main.discrete_gradient_of_potential(position)[component]
+                for component, position in enumerate(edge_positions)
+            ]
+        )
+    )
+
+
+def print_distances(distances, potential_gradient_norm):
+    decay_per_step = (
+        2 * main.vacuum_permittivity * main.relative_permittivity
+        - main.conductivity * main.time_step
+    ) / (
+        2 * main.vacuum_permittivity * main.relative_permittivity
+        + main.conductivity * main.time_step
+    )
+    for sample in (
+        1,
+        2,
+        round(main.relaxation_time / main.time_step) + 1,
+        main.step_count,
+    ):
+        elapsed = (sample - 1) * main.time_step
+        print(
+            f"t_n - t_1 = {elapsed:.3e} s: ||E2 - E1|| {distances[sample - 1, 0]:.3e}, "
+            f"||grad_h phi|| exp(-(t_n - t_1)/tau) "
+            f"{potential_gradient_norm * np.exp(-elapsed / main.relaxation_time):.3e}, "
+            f"||grad_h phi|| g^(n-1) "
+            f"{potential_gradient_norm * decay_per_step ** (sample - 1):.3e}, "
+            f"||E1|| {distances[sample - 1, 2]:.3e}, "
+            f"||B2 - B1|| / max_t ||B1|| {distances[sample - 1, 1] / distances[:, 3].max():.3e}"
+        )
+
+
+def distance_figure(distances, potential_gradient_norm):
     times = np.arange(1, main.step_count + 1) * main.time_step
     elapsed = times - main.time_step
     figure, axes = plt.subplots(figsize=(3.1, 2.0), layout="constrained")
@@ -29,7 +115,7 @@ def distance_figure(second_run):
     )
     axes.semilogy(
         elapsed * 1e6,
-        second_run["potential_gradient_norm"] * np.exp(-elapsed / main.relaxation_time),
+        potential_gradient_norm * np.exp(-elapsed / main.relaxation_time),
         "k--",
         label=r"$\|\nabla_h\phi\|\,e^{-(t - t_1)/\tau}$",
     )
@@ -47,12 +133,12 @@ def distance_figure(second_run):
     figure.savefig("results/figures/distance.pdf")
 
 
-def field_figure(first_run, second_run):
+def field_figure():
     samples = [1, round(main.relaxation_time / main.time_step) + 1, main.step_count]
     panels = [
-        (r"$|\mathbf{E}_1|$ (V/m)", first_run["E_slices"], 1),
-        (r"$|\mathbf{E}_2|$ (V/m)", second_run["E_slices"], 1),
-        (r"$|\mathbf{B}|$ (nT), both runs", first_run["B_slices"], 1e9),
+        (r"$|\mathbf{E}_1|$ (V/m)", 1, "E", 1),
+        (r"$|\mathbf{E}_2|$ (V/m)", 2, "E", 1),
+        (r"$|\mathbf{B}|$ (nT), both runs", 1, "B", 1e9),
     ]
     y_km, z_km = [
         (np.arange(n) * domain.cell_size - domain.pml_width) / 1e3
@@ -67,9 +153,10 @@ def field_figure(first_run, second_run):
         sharey=True,
     )
     for row, sample in enumerate(samples):
-        for column, (label, slices, scale) in enumerate(panels):
+        for column, (label, run_number, field_name, scale) in enumerate(panels):
             axes = axes_grid[row, column]
-            magnitude = scale * np.linalg.norm(slices[sample - 1], axis=0)
+            field_slice = load_field(run_number, field_name, sample)[:, slice_node_x]
+            magnitude = scale * np.linalg.norm(field_slice, axis=0)
             bin_edges = np.linspace(0, magnitude.max(), bin_count + 1)
             mesh = axes.pcolormesh(
                 y_km,
@@ -188,7 +275,7 @@ def write_paraview_files():
         )
 
     time_steps = {"K": [], "E1": [], "B1": [], "E2": [], "B2": []}
-    for sample in range(1, main.step_count + 1, main.snapshot_interval):
+    for sample in range(1, main.step_count + 1, snapshot_interval):
         elapsed = (sample - 1) * main.time_step * 1e6
         print(
             f"ParaView snapshot {sample}/{main.step_count}: t - t_1 = {elapsed:.1f} us",
@@ -205,13 +292,11 @@ def write_paraview_files():
             {"K": sheet_values},
         )
         time_steps["K"].append((elapsed, file_name))
-        first_run = np.load(f"results/fields_run1_{sample:04d}.npz")
-        second_run = np.load(f"results/fields_run2_{sample:04d}.npz")
         for name, values, is_dual in [
-            ("E1", first_run["E"][:, :-1] * 1e3, False),
-            ("B1", first_run["B"][:, :-1, :-1, :-1] * 1e9, True),
-            ("E2", second_run["E"][:, :-1] * 1e3, False),
-            ("B2", second_run["B"][:, :-1, :-1, :-1] * 1e9, True),
+            ("E1", load_field(1, "E", sample)[:, :-1] * 1e3, False),
+            ("B1", load_field(1, "B", sample)[:, :-1, :-1, :-1] * 1e9, True),
+            ("E2", load_field(2, "E", sample)[:, :-1] * 1e3, False),
+            ("B2", load_field(2, "B", sample)[:, :-1, :-1, :-1] * 1e9, True),
         ]:
             file_name = f"steps/{name}_{sample:04d}.vti"
             vtk_files.write_image_data(
@@ -232,13 +317,14 @@ def write_paraview_files():
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results/figures", exist_ok=True)
-    first_run = np.load("results/run_1.npz")
-    second_run = np.load("results/run_2.npz")
-    distance_figure(second_run)
-    field_figure(first_run, second_run)
+    distances = compute_distances()
+    potential_gradient_norm = compute_potential_gradient_norm()
+    print_distances(distances, potential_gradient_norm)
+    distance_figure(distances, potential_gradient_norm)
+    field_figure()
     write_paraview_files()
     print(
         f"max_t ||B2 - B1|| / max_t ||B1|| "
-        f"{second_run['distances'][:, 1].max() / second_run['distances'][:, 3].max():.3e}"
+        f"{distances[:, 1].max() / distances[:, 3].max():.3e}"
     )
     print(f"relaxation time / time step {main.relaxation_time / main.time_step:.2f}")

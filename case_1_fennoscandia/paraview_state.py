@@ -1,4 +1,5 @@
 import os
+import sys
 
 import numpy as np
 from paraview import servermanager
@@ -27,6 +28,9 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # The grids are loaded but hidden.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(case_folder))
+from utils import paraview_scene  # noqa: E402
+
 folder = os.path.join(case_folder, "results", "paraview")
 view = CreateView("RenderView")
 AssignViewToLayout(view=view, layout=CreateLayout("Layout #1"), hint=0)
@@ -86,7 +90,7 @@ current_map = GetColorTransferFunction("current")
 current_map.ApplyPreset("Viridis", True)
 GetColorTransferFunction("pml").ApplyPreset("Viridis", True)
 current_map.AutomaticRescaleRangeMode = "Never"
-current_map.RescaleTransferFunction(0.0, float(np.load(os.path.join(case_folder, "results", "source.npz"))["g"].max()))
+current_map.RescaleTransferFunction(0.0, paraview_scene.value_range_over_time(sources["line_current"], "current")[1])
 displays["line_current"].LineWidth = 3
 displays["line_current"].SetScalarBarVisibility(view, True)
 GetScalarBar(current_map, view).Title = "current (A)"

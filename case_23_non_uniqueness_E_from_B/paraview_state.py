@@ -1,3 +1,4 @@
+import glob
 import os
 import sys
 
@@ -27,33 +28,47 @@ from paraview.simple import (
 # |dB| (nT): logarithmic scale in 10 bins over decades_shown decades below the nearest power of 10 to its highest value of the run in the physical domain.
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, case_folder)
 sys.path.insert(0, os.path.dirname(case_folder))
+import domain  # noqa: E402
+
 from utils import paraview_scene  # noqa: E402
 
 folder = os.path.join(case_folder, "results", "paraview")
 decades_shown = 8
 slice_normal = [1, 0, 0]
 
-first_run, second_run = (
-    np.load(os.path.join(case_folder, "results", f"run_{n}.npz")) for n in (1, 2)
+# the plane x through the middle of the bump, inside the physical domain
+middle_slice = (
+    slice(None),
+    domain.node_index(domain.pml_width + domain.domain_x_length / 2),
+    *(
+        slice(
+            domain.node_index(domain.pml_width),
+            domain.node_index(domain.pml_width + domain_length) + 1,
+        )
+        for domain_length in (domain.domain_y_length, domain.domain_z_length)
+    ),
 )
-(_, _), (y_start, y_stop), (z_start, z_stop) = first_run["physical_node_ranges"]
+
+
+def load_slices(run_number, field_name):
+    """The field of every saved step on middle_slice, shape (step, component, y, z)."""
+    file_names = sorted(
+        glob.glob(os.path.join(case_folder, "results", f"run_{run_number}", f"{field_name}_*.npy"))
+    )
+    return np.array([np.load(file_name, mmap_mode="r")[middle_slice] for file_name in file_names])
 
 
 def highest_magnitude(slices):
-    """Highest |vector| of the saved slices (sample, component, y, z) in the physical domain."""
-    return np.linalg.norm(slices[:, :, y_start:y_stop, z_start:z_stop], axis=1).max()
+    return np.linalg.norm(slices, axis=1).max()
 
 
-highest_E = (
-    max(highest_magnitude(run["E_slices"]) for run in (first_run, second_run)) * 1e3
-)  # V/km
-highest_B = (
-    max(highest_magnitude(run["B_slices"]) for run in (first_run, second_run)) * 1e9
-)  # nT
-highest_dB = (
-    highest_magnitude(second_run["B_slices"] - first_run["B_slices"]) * 1e9
-)  # nT
+E_slices_1, E_slices_2 = load_slices(1, "E"), load_slices(2, "E")
+B_slices_1, B_slices_2 = load_slices(1, "B"), load_slices(2, "B")
+highest_E = max(highest_magnitude(E_slices_1), highest_magnitude(E_slices_2)) * 1e3  # V/km
+highest_B = max(highest_magnitude(B_slices_1), highest_magnitude(B_slices_2)) * 1e9  # nT
+highest_dB = highest_magnitude(B_slices_2 - B_slices_1) * 1e9  # nT
 E_top = 10 ** np.round(np.log10(highest_E))
 dB_top = 10 ** np.round(np.log10(highest_dB))
 E_range = [E_top / 10**decades_shown, E_top]

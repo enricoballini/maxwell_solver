@@ -1,4 +1,3 @@
-import glob
 import os
 import sys
 
@@ -35,13 +34,11 @@ sys.path.insert(0, os.path.dirname(case_folder))
 from utils import paraview_scene  # noqa: E402
 
 folder = os.path.join(case_folder, "results", "paraview")
-km = 1e3  # the snapshots are in V/m
 tabs = [
     # tab, source colored on the plane, scalar bar title, value range, log scale
     ("Ex", "Ex", "Ex (V/km)", None, False),
     ("Ey", "Ey", "Ey (V/km)", None, False),
 ]
-snapshots = [np.load(file) for file in sorted(glob.glob(os.path.join(case_folder, "results", "fields_*.npz")))]
 
 first_view = CreateView("RenderView")
 AssignViewToLayout(view=first_view, layout=CreateLayout(tabs[0][0]), hint=0)
@@ -73,7 +70,7 @@ for tab_name, field_name, title, value_range, log_scale in tabs:
         if name != field_name:
             Hide(sources[name], view)
     if value_range is None:
-        value_range = [min(s[field_name].min() for s in snapshots) * km, max(s[field_name].max() for s in snapshots) * km]
+        value_range = paraview_scene.value_range_over_time(sources[field_name], field_name)
     field_display = Show(sources[field_name], view)
     ColorBy(field_display, ("POINTS", field_name))
     field_display.SetScalarBarVisibility(view, True)

@@ -6,14 +6,156 @@ import main
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.special import i0e, i1e
 
 matplotlib.use("Agg")
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
 
 
+electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
+magnetic_offsets = 0.5 - electric_offsets
+quadrature_points_reference_solution = 32
+
+
+def reference_solution(x, y, z, time):
+    """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
+    height = np.broadcast_to(z - main.sheet_z, np.broadcast(x, y, z).shape)
+    permittivity = main.relative_permittivity * main.vacuum_permittivity
+    wave_speed = 1 / np.sqrt(main.vacuum_permeability * permittivity)
+    damping_rate = main.conductivity / (2 * permittivity)
+    arrival_time = np.abs(height) / wave_speed
+
+    # Gauss-Legendre quadrature of the tail over the delays from arrival_time to time
+    quadrature_nodes, quadrature_weights = np.polynomial.legendre.leggauss(
+        quadrature_points_reference_solution
+    )
+    since_arrival = np.maximum(time - arrival_time, 0)[..., None]
+    delay = arrival_time[..., None] + since_arrival * (quadrature_nodes + 1) / 2
+    root = np.sqrt(np.maximum(delay**2 - arrival_time[..., None] ** 2, 0))
+    damping = np.exp(
+        -damping_rate * (delay - root)
+    )  # damping * i0e = e^(-a delay) I_0(a root)
+    bessel_1_over_root = np.divide(
+        damping * i1e(damping_rate * root),
+        root,
+        out=np.zeros_like(root),
+        where=root > 0,
+    )
+    weighted_current = (
+        main.sheet_current(time - delay) * since_arrival * quadrature_weights / 2
+    )
+
+    front = np.exp(-damping_rate * arrival_time) * main.sheet_current(time - arrival_time)
+    electric, magnetic = np.zeros((2, 3, *height.shape))
+    electric[0] = (
+        -main.vacuum_permeability
+        * wave_speed
+        / 2
+        * (
+            front
+            - damping_rate
+            * np.sum(
+                (damping * i0e(damping_rate * root) - delay * bessel_1_over_root)
+                * weighted_current,
+                axis=-1,
+            )
+        )
+    )
+    magnetic[1] = (
+        -main.vacuum_permeability
+        / 2
+        * np.sign(height)
+        * (
+            front
+            + damping_rate
+            * arrival_time
+            * np.sum(bessel_1_over_root * weighted_current, axis=-1)
+        )
+    )
+    return electric, magnetic
+
+
+def error_nodes(space_refinement):
+    """The domain: one x node in the middle, all y and z nodes."""
+    return (
+        np.array(
+            [
+                domain.node_index(
+                    domain.pml_width + domain.domain_x_length / 2, space_refinement
+                )
+            ]
+        ),
+        np.arange(
+            domain.node_index(domain.pml_width, space_refinement),
+            domain.node_index(
+                domain.pml_width + domain.domain_y_length, space_refinement
+            ),
+        ),
+        np.arange(
+            domain.node_index(domain.pml_width, space_refinement),
+            domain.node_index(
+                domain.pml_width + domain.domain_z_length, space_refinement
+            ),
+        ),
+    )
+
+
+def node_positions(cell_size, node_indices, offset):
+    return np.meshgrid(
+        *[
+            cell_size * (indices + shift)
+            for indices, shift in zip(node_indices, offset)
+        ],
+        indexing="ij",
+    )
+
+
+def exact_samples(space_refinement):
+    refined_cell_size = domain.cell_size / space_refinement
+    error_node_indices = error_nodes(space_refinement)
+    for sample in range(1, main.step_count + 1):
+        yield np.array(
+            [
+                [
+                    reference_solution(
+                        *node_positions(refined_cell_size, error_node_indices, offset),
+                        sample * main.time_step,
+                    )[field][component, 0]
+                    for component, offset in enumerate(offsets)
+                ]
+                for field, offsets in enumerate([electric_offsets, magnetic_offsets])
+            ]
+        )
+
+
+def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
+    difference_maximum, reference_maximum = np.zeros(2), np.zeros(2)
+    for samples, reference in zip(samples_in_time, references_in_time, strict=True):
+        difference_maximum = np.maximum(
+            difference_maximum,
+            np.linalg.norm(samples - reference, axis=1).max(axis=(1, 2)),
+        )
+        reference_maximum = np.maximum(
+            reference_maximum, np.linalg.norm(reference, axis=1).max(axis=(1, 2))
+        )
+    return difference_maximum / reference_maximum
+
+
 def load_samples(space_refinement, time_refinement):
-    run = np.load(f"results/run_space{space_refinement}_time{time_refinement}.npz")
-    return np.stack([run["E"], run["B"]], axis=1)  # (sample, E or B, component, y, z)
+    """E and B on the error nodes at every saved time, shape (sample, E or B, component, y, z)."""
+    folder = main.results_folder(space_refinement, time_refinement)
+    error_region = np.ix_(range(3), *error_nodes(space_refinement))
+    return np.array(
+        [
+            [
+                np.load(f"{folder}/{field}_{sample * time_refinement:06d}.npy", mmap_mode="r")[
+                    error_region
+                ][:, 0]
+                for field in "EB"
+            ]
+            for sample in range(1, main.step_count + 1)
+        ]
+    )
 
 
 def convergence_study():
@@ -21,9 +163,9 @@ def convergence_study():
     time_refinements = np.array(main.time_refinements)
     space_errors = np.array(
         [
-            main.relative_errors(
+            relative_errors(
                 load_samples(refinement, main.space_study_time_refinement),
-                main.exact_samples(refinement),
+                exact_samples(refinement),
             )
             for refinement in space_refinements
         ]
@@ -33,7 +175,7 @@ def convergence_study():
     )
     time_errors = np.array(
         [
-            main.relative_errors(
+            relative_errors(
                 load_samples(main.time_study_space_refinement, refinement),
                 numerical_reference,
             )
@@ -270,9 +412,11 @@ def write_paraview_files(space_refinement):
     )
 
     current_positions = [
-        main.node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
-        for offset in main.electric_offsets
+        node_positions(cell_size, [np.arange(n) for n in grid_shape], offset)
+        for offset in electric_offsets
     ]
+    source_current = main.make_source_current(cell_size)
+    fields_folder = main.results_folder(space_refinement, main.space_study_time_refinement)
     time_steps = {"E": [], "B": [], "J": []}
     for sample in range(1, main.step_count + 1):
         t = sample * main.time_step
@@ -281,16 +425,18 @@ def write_paraview_files(space_refinement):
             f"t = {t * 1e3:.3f} ms",
             flush=True,
         )
-        fields = np.load(f"results/fields_space{space_refinement}_{sample:04d}.npz")
+        step = sample * main.space_study_time_refinement
+        E = np.load(f"{fields_folder}/E_{step:06d}.npy")
+        B = np.load(f"{fields_folder}/B_{step:06d}.npy")
         current_density = np.array(
             [
-                main.source_current(*positions, t, cell_size)[component]
+                source_current(np.array(positions), t)[component]
                 for component, positions in enumerate(current_positions)
             ]
         )
         for name, values, is_dual in [
-            ("E", fields["E"][:, :-1] * 1e3, False),
-            ("B", fields["B"][:, :-1, :-1, :-1] * 1e9, True),
+            ("E", E[:, :-1] * 1e3, False),
+            ("B", B[:, :-1, :-1, :-1] * 1e9, True),
             ("J", current_density[:, :-1], False),
         ]:
             file_name = f"steps/{name}_{sample:04d}.vti"

@@ -2,6 +2,7 @@ import main
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
+import postprocess
 
 matplotlib.use("Agg")
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 9})
@@ -22,7 +23,7 @@ for time_fraction, label, line_style in (
 ):
     time = time_fraction * main.run_time
     K_axes.plot(time * 1e3, main.sheet_current(time), "o", color="black", markersize=4)
-    electric, magnetic = main.reference_solution(0, 0, main.sheet_z + height, time)
+    electric, magnetic = postprocess.reference_solution(0, 0, main.sheet_z + height, time)
     E_axes.plot(height / 1e3, electric[0], label=label, linestyle=line_style, color="tab:orange")
     B_axes.plot(height / 1e3, magnetic[1] * 1e9, label=label, linestyle=line_style, color="tab:blue")
 

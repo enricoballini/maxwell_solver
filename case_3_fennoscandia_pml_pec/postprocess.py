@@ -154,8 +154,8 @@ def grid_planes(is_dual):
     return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
 
 
-files = sorted(glob.glob("results/fields_*.npz"))
-saved_shape = np.load(files[0])["E"].shape[1:]
+E_file_names = sorted(glob.glob("results/E_*.npy"))
+saved_shape = np.load(E_file_names[0]).shape[1:]
 saved_with_pml = saved_shape[:2] == domain.grid.shape[:2]
 domain_shape = [n - 2 * pml_size for n in saved_shape] if saved_with_pml else list(saved_shape)
 extended_shape = [n + 2 * pml_size for n in domain_shape]
@@ -178,7 +178,6 @@ graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km
 write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags})
 
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
-source_current = np.load("results/source.npz")["g"]
 
 conductivity = main.create_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 write_image_data(
@@ -189,19 +188,18 @@ write_image_data(
 )
 
 time_steps = {"E": [], "B": [], "line_current": []}
-for n, file in enumerate(files):
-    fields = np.load(file)
-    step = int(fields["step"])
+for n, E_file_name in enumerate(E_file_names):
+    step = int(E_file_name.removesuffix(".npy").split("_")[-1])
     t = step * main.time_step
-    print(f"snapshot {n + 1}/{len(files)}: step {step}, t = {t:.3f} s", flush=True)
+    print(f"snapshot {n + 1}/{len(E_file_names)}: step {step}, t = {t:.3f} s", flush=True)
     for name, field in vector_fields.items():
-        values = np.moveaxis(fields[name], 0, -1) * field["scale"]
+        values = np.moveaxis(np.load(f"results/{name}_{step:06d}.npy"), 0, -1) * field["scale"]
         node = first_saved_node + field["node_offset"]
         file_name = f"steps/{name}_{step:06d}.vti"
         write_image_data(f"results/paraview/{file_name}", values.shape[:3], position_km(node, node, node), {name: values, "pml": in_pml[saved_nodes]})
         time_steps[name].append((t, file_name))
     file_name = f"steps/line_current_{step:06d}.vtp"
-    write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), source_current[step - 1])})
+    write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), main.line_current((step - 0.5) * main.time_step))})
     time_steps["line_current"].append((t, file_name))
 
 for name, steps in time_steps.items():

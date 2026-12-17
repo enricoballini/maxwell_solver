@@ -1,7 +1,6 @@
 # ruff: noqa: I001
 import json
 import os
-import time
 import warnings
 from datetime import datetime
 
@@ -48,6 +47,19 @@ grid_component_signs = (1, 1, -1)
 interpolation_exponent = 4  # p
 gradient_correction_factor = 1  # nu
 
+# time axis: t = 0 at t_-, t_0 after ramp_steps; data and output on multiples of steps_between_output_saves
+steps_between_output_saves = round(downsample_interval / time_step)
+ramp_steps = steps_between_output_saves * round(
+    ramp_duration / (steps_between_output_saves * time_step)
+)
+data_time_count = round(window_duration / downsample_interval) + 1
+window_steps = steps_between_output_saves * (data_time_count - 1)
+step_count = ramp_steps + window_steps
+data_step_times = (
+    ramp_steps + steps_between_output_saves * np.arange(data_time_count)
+) * time_step  # s
+ramp_start_time = 0.0  # s
+
 # ground
 conductivity_file = "data/conduct.json"
 air_conductivity = 0.0  # S/m
@@ -55,6 +67,9 @@ earth_radius = 6_371_008.8  # m
 projection_center_latitude = 63.83  # degrees, Umeå
 projection_center_longitude = 20.26  # degrees, Umeå
 projection_scale_factor = 1  # length factor at the center
+
+ground_layer_count = 6  # 10 km layers of the ground model
+ground_surface_z_index = domain.ground_grid.domain_start[2] + ground_layer_count  # k_g
 
 
 def create_ground_conductivity(
@@ -207,32 +222,18 @@ def choose_stations(station_positions, magnetic_field, grid):
     return inside & np.isfinite(magnetic_field).all(axis=(0, 2))
 
 
-if __name__ == "__main__":
-    fdtd.reset_gpu()
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    os.makedirs("results", exist_ok=True)
-    tic = time.time()
+def read_station_data():
+    """Magnetometer data of the window, downsampled in time, on the stations inside the domain with data.
 
-    preprocess.check_domain_lengths(
-        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
-        domain.cell_size,
-    )
-    preprocess.check_alpha_max(alpha_max)
-    preprocess.check_time_step(
-        time_step,
-        domain.cell_size,
-        (relative_permittivity,) * 3,
-        vacuum_permeability,
-        vacuum_permittivity,
-    )
-
-    # 1. magnetometer data of the window, downsampled in time, on the stations inside the domain
+    Returns the codes of these stations, their positions (m) from the grid node (0, 0), shape (stations, 2),
+    and their B (T) at data_step_times, shape (times, stations, 3).
+    """
     window_start = datetime.strptime(
         f"{data_date} {window_start_time}", "%Y%m%d %H:%M:%S"
     )
     text_file = f"data/IMAGE_{data_date}_text.txt"
     text2_file = f"data/IMAGE_{data_date}_text2.txt"
-    data_times, image_field = read_downsampled_image_data(
+    _, image_field = read_downsampled_image_data(
         text_file,
         window_start,
         window_duration,
@@ -260,107 +261,94 @@ if __name__ == "__main__":
         grid_component_columns,
         grid_component_signs,
         tesla_per_nanotesla,
-    )  # T, shape (times, stations, 3)
-    station_positions = station_positions[used]
+    )
+    return station_codes[used], station_positions[used], station_field
 
-    # 2. boundary data on the plane of the top face at every data time
-    boundary_fields = interpolation.create_boundary_fields(
-        station_field,
-        station_positions,
-        domain.ground_grid.shape[:2],
+
+if __name__ == "__main__":
+    fdtd.reset_gpu()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs("results", exist_ok=True)
+
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         domain.cell_size,
-        interpolation_exponent,
-        gradient_correction_factor,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
         vacuum_permeability,
+        vacuum_permittivity,
     )
 
-    # 3. time axis: t = 0 at t_-, t_0 after ramp_steps; data and samples on multiples of sample_interval
-    sample_interval = round(downsample_interval / time_step)  # steps
-    ramp_steps = sample_interval * round(ramp_duration / (sample_interval * time_step))
-    window_steps = sample_interval * (len(data_times) - 1)
-    step_count = ramp_steps + window_steps
-    data_step_times = (
-        ramp_steps + sample_interval * np.arange(len(data_times))
-    ) * time_step
-    print(
-        f"{step_count} steps of {time_step:.2e} s: ramp {ramp_steps * time_step:.0f} s, "
-        f"window {window_steps * time_step:.0f} s, one sample every {sample_interval} steps",
-        flush=True,
-    )
-
+    grid = domain.ground_grid
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
-        domain.ground_grid,
+        grid,
         projection_center_latitude,
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
     )
-    ground_surface_z_index = (
-        domain.ground_grid.domain_start[2] + ground_conductivity.shape[2]
-    )  # k_g
-    assert (
-        ground_surface_z_index == domain.ground_grid.shape[2] - 2
-    )  # the wall of the top face
+    assert ground_conductivity.shape[2] == ground_layer_count
+    assert ground_surface_z_index == grid.shape[2] - 2  # the wall of the top face
+    conductivity = create_conductivity(ground_conductivity, air_conductivity, grid)
 
-    # 4. simulation, B at the stations and E on the surface plane at every sample
-    simulated_station_field = []
-    surface_electric_field = []
+    # boundary data on the plane of the top face at every data time
+    _, station_positions, station_field = read_station_data()
+    boundary_fields = interpolation.create_boundary_fields(
+        station_field,
+        station_positions,
+        grid.shape[:2],
+        grid.cell_size,
+        interpolation_exponent,
+        gradient_correction_factor,
+        vacuum_permeability,
+    )
+    boundary_condition_data_per_face = {
+        "z_high": interpolation.make_boundary_data(
+            data_step_times, boundary_fields, ramp_start_time, time_step
+        )
+    }
+    print(
+        f"{step_count} steps of {time_step:.2e} s: ramp {ramp_steps * time_step:.0f} s, "
+        f"window {window_steps * time_step:.0f} s, output every {steps_between_output_saves} steps",
+        flush=True,
+    )
 
     simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
-        conductivity=create_conductivity(
-            ground_conductivity, air_conductivity, domain.ground_grid
-        ),
+        conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        grid=domain.ground_grid,
+        #
+        grid=grid,
         time_step=time_step,
-        boundary_condition_data_per_face={
-            "z_high": interpolation.make_boundary_data(
-                data_step_times, boundary_fields, 0.0, time_step
-            )
-        },
+        boundary_condition_data_per_face=boundary_condition_data_per_face,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
-        source_current=None,
+        source_current=None,  # the boundary data drive the fields
         add_sources_hook=None,
     )
-    for first_step_idx in range(0, step_count, sample_interval):
-        last_step_idx = first_step_idx + sample_interval
-        electric_field, magnetic_field = solver.advance_n_timestep(
-            simulation=simulation, n=sample_interval
+
+    for first_step_idx in range(0, step_count, steps_between_output_saves):
+        E, B = solver.advance_n_timestep(
+            simulation=simulation, n=steps_between_output_saves
         )
-        simulated_station_field.append(
-            interpolation.sample_stations(
-                magnetic_field,
-                station_positions,
-                ground_surface_z_index,
-                domain.cell_size,
-            )
-        )
-        surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
+
+        last_step_idx = first_step_idx + steps_between_output_saves
+        np.save(f"results/E_{last_step_idx:06d}.npy", E)
+        np.save(f"results/B_{last_step_idx:06d}.npy", B)
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+
     solver.delete_simulation(simulation)
-    np.savez(
-        "results/stations.npz",
-        station_codes=station_codes[used],
-        station_coordinates=station_coordinates[used],
-        station_positions=station_positions,
-        window_start=str(window_start),
-        data_times=data_step_times,
-        data_field=station_field,
-        sample_times=sample_interval
-        * time_step
-        * np.arange(1, len(simulated_station_field) + 1),
-        simulated_field=np.array(simulated_station_field),
-        ramp_start_time=0.0,
-        surface_electric_field=np.array(surface_electric_field),
-    )
+
     fdtd.reset_gpu()
 
-    print(f"Elapsed time is {time.time() - tic:.0f} seconds.")
     print("Done!")

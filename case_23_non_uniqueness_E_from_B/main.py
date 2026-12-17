@@ -1,62 +1,16 @@
 # ruff: noqa: I001
 import os
-import time
-from functools import partial
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, solver
 from utils import preprocess
-from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
-
-
-def sheet_current(time):
-    return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
-
-
-def source_current(position, time, cell_size):
-    """J (A/m^2) at position (x, y, z): the sheet as its mean over a dual face of height cell_size."""
-    x, y, z = position
-    current_density = np.zeros((3, *position.shape[1:]))
-    current_density[0] = (
-        sheet_current(time) / cell_size * (np.abs(z - sheet_z) < cell_size / 2)
-    )
-    return current_density
-
-
-def potential(x, y, z):
-    """phi (V): a cos^2 bump of radius bump_radius, zero outside it, max |grad phi| = peak_potential_gradient."""
-    distance = np.sqrt(
-        (x - bump_center[0]) ** 2
-        + (y - bump_center[1]) ** 2
-        + (z - bump_center[2]) ** 2
-    )
-    peak_potential = peak_potential_gradient * 2 * bump_radius / np.pi
-    return np.where(
-        distance < bump_radius,
-        peak_potential * np.cos(np.pi * distance / (2 * bump_radius)) ** 2,
-        0,
-    )
-
-
-def discrete_gradient(node_values):
-    """grad_h phi on the E edges, (component, i, j, k): (phi_{i+1} - phi_i) / cell_size along each axis."""
-    gradient = np.zeros((3, *node_values.shape))
-    for axis in range(3):
-        edges_before_far_face = [slice(None)] * 3
-        edges_before_far_face[axis] = slice(0, -1)
-        gradient[(axis, *edges_before_far_face)] = (
-            np.diff(node_values, axis=axis) / domain.cell_size
-        )
-    return gradient
-
 
 speed_of_light = 299_792_458  # m/s
 vacuum_permeability = 4e-7 * np.pi  # H/m
 vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
-electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
 
 run_time = 2e-4  # s
 time_step_max_for_stability = domain.cell_size / (np.sqrt(3) * speed_of_light)
@@ -88,81 +42,79 @@ bump_center = (
 bump_radius = 30_000  # m
 peak_potential_gradient = 1e4  # V/m
 
-# full fields of every snapshot_interval-th sample are saved for ParaView
-snapshot_interval = 2
 
-# the plane x = bump_center[0] of the figures, and the physical domain of the distances
-slice_node_x = domain.node_index(bump_center[0])
-physical_region = tuple(
-    slice(
-        domain.node_index(domain.pml_width),
-        domain.node_index(domain.pml_width + domain_length) + 1,
+# source current
+def sheet_current(time):
+    return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
+
+
+def source_current_run_1(position, time):
+    """J (A/m^2) at position (x, y, z) and time: the sheet as its mean over a dual face of height cell_size."""
+    x, y, z = position
+    cell_size = domain.cell_size
+    current_density = np.zeros((3, *position.shape[1:]))
+    current_density[0] = (
+        sheet_current(time) / cell_size * (np.abs(z - sheet_z) < cell_size / 2)
     )
-    for domain_length in (
-        domain.domain_x_length,
-        domain.domain_y_length,
-        domain.domain_z_length,
+    return current_density
+
+
+def potential(x, y, z):
+    """phi (V): a cos^2 bump of radius bump_radius, zero outside it, max |grad phi| = peak_potential_gradient."""
+    distance = np.sqrt(
+        (x - bump_center[0]) ** 2
+        + (y - bump_center[1]) ** 2
+        + (z - bump_center[2]) ** 2
     )
-)
-
-
-# ---------------------------------------------------------------------------------------
-
-
-def node_positions(offset):
-    return np.meshgrid(
-        *[
-            domain.cell_size * (np.arange(n) + shift)
-            for n, shift in zip(domain.grid_shape, offset)
-        ],
-        indexing="ij",
-    )
-
-
-def l2_norm(field):
-    """||field||_{L^2} over the physical domain, (component, i, j, k)."""
-    return np.sqrt(domain.cell_size**3) * np.linalg.norm(
-        field[(slice(None), *physical_region)]
+    peak_potential = peak_potential_gradient * 2 * bump_radius / np.pi
+    return np.where(
+        distance < bump_radius,
+        peak_potential * np.cos(np.pi * distance / (2 * bump_radius)) ** 2,
+        0,
     )
 
 
-def run(run_number, first_run_samples):
-    """Simulation number run_number; run 2 gets E^1 + grad_h phi, on top of run 1.
+def discrete_gradient_of_potential(position):
+    """grad_h phi (V/m) at position (x, y, z): difference of phi half a cell after and before, along each axis."""
+    x, y, z = position
+    cell_size = domain.cell_size
+    half_cell = cell_size / 2
+    return np.array(
+        [
+            potential(x + half_cell, y, z) - potential(x - half_cell, y, z),
+            potential(x, y + half_cell, z) - potential(x, y - half_cell, z),
+            potential(x, y, z + half_cell) - potential(x, y, z - half_cell),
+        ]
+    ) / cell_size
 
-    Returns the fields of every sample in the physical domain (for the next run) and the results.
-    """
-    assert (sheet_z / domain.cell_size).is_integer(), "sheet not on J_x nodes"
-    grid = Grid(
-        cell_size=domain.cell_size,
-        domain_xyz_lengths=tuple(
-            (n - 2 * domain.pml_layer_count) * domain.cell_size for n in domain.grid_shape
-        ),
-        boundary_condition_x_low="pml",
-        boundary_condition_x_high="pml",
-        boundary_condition_y_low="pml",
-        boundary_condition_y_high="pml",
-        boundary_condition_z_low="pml",
-        boundary_condition_z_high="pml",
-        pml_layer_count=domain.pml_layer_count,
+
+def source_current_run_2(position, time):
+    """J (A/m^2) of run 1, plus in the first time step the current that adds grad_h phi to E^1."""
+    current_density = source_current_run_1(position, time)
+    if time < time_step:
+        # the update of E does E -= 2 dt / (2 eps0 + sigma dt) J
+        current_density -= (
+            discrete_gradient_of_potential(position)
+            * (2 * vacuum_permittivity * relative_permittivity + conductivity * time_step)
+            / (2 * time_step)
+        )
+    return current_density
+
+
+# output
+steps_between_output_saves = 1
+
+
+if __name__ == "__main__":
+    fdtd.reset_gpu()
+
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+
+    print(
+        f"time step {time_step:.3e} s, relaxation time {relaxation_time:.3e} s "
+        f"= {relaxation_time / time_step:.2f} time steps",
+        flush=True,
     )
-    potential_gradient = discrete_gradient(potential(*node_positions((0, 0, 0))))
-    # add_current_density does E -= 2 dt / (2 eps0 + sigma dt) J: this J adds grad_h phi to E
-    gradient_current = (
-        -potential_gradient
-        * (2 * vacuum_permittivity * relative_permittivity + conductivity * time_step)
-        / (2 * time_step)
-    )
-
-    def add_sources_hook(gpu_solver_pointer, step):
-        if run_number == 2 and step == 0:
-            for component in range(3):
-                fdtd.add_current_density(
-                    gpu_solver_pointer, "xyz"[component], (0, 0, 0), gradient_current[component]
-                )
-
-    samples, electric_field_slices, magnetic_field_slices = [], [], []
-    distances = []  # ||E2 - E1||, ||B2 - B1||, ||E1||, ||B1||
-
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         domain.cell_size,
@@ -175,98 +127,49 @@ def run(run_number, first_run_samples):
         vacuum_permeability,
         vacuum_permittivity,
     )
-    tic = time.time()
-    simulation = solver.create_simulation(
-        vacuum_permeability=vacuum_permeability,
-        vacuum_permittivity=vacuum_permittivity,
-        conductivity=(conductivity,) * 3,
-        relative_permittivity=(relative_permittivity,) * 3,
-        grid=grid,
-        time_step=time_step,
-        boundary_condition_data_per_face={},
-        alpha_max=alpha_max,
-        pml_grading_order=pml_grading_order,
-        pml_alpha_grading_order=pml_alpha_grading_order,
-        pml_kappa_max=pml_kappa_max,
-        pml_sigma_max_factor=pml_sigma_max_factor,
-        #
-        source_current=partial(source_current, cell_size=domain.cell_size),
-        add_sources_hook=add_sources_hook,
-    )
-    for first_step_idx in range(step_count):
-        time_step_idx = first_step_idx + 1
-        electric_field, magnetic_field = solver.advance_n_timestep(
-            simulation=simulation, n=1
+    assert (sheet_z / domain.cell_size).is_integer(), "sheet not on J_x nodes"
+
+    grid = domain.grid
+
+    boundary_condition_data_per_face = {}  # no PMC, only PML
+
+    for run_name, source_current in [
+        ("run_1", source_current_run_1),
+        ("run_2", source_current_run_2),
+    ]:
+        os.makedirs(f"results/{run_name}", exist_ok=True)
+        print(run_name, flush=True)
+
+        simulation = solver.create_simulation(
+            vacuum_permeability=vacuum_permeability,
+            vacuum_permittivity=vacuum_permittivity,
+            conductivity=(conductivity,) * 3,
+            relative_permittivity=(relative_permittivity,) * 3,
+            #
+            grid=grid,
+            time_step=time_step,
+            boundary_condition_data_per_face=boundary_condition_data_per_face,
+            alpha_max=alpha_max,
+            pml_grading_order=pml_grading_order,
+            pml_alpha_grading_order=pml_alpha_grading_order,
+            pml_kappa_max=pml_kappa_max,
+            pml_sigma_max_factor=pml_sigma_max_factor,
+            #
+            source_current=source_current,
+            add_sources_hook=None,
         )
-        if (time_step_idx - 1) % snapshot_interval == 0:
-            np.savez(f"results/fields_run{run_number}_{time_step_idx:04d}.npz", E=electric_field, B=magnetic_field)
-        electric_field_slices.append(electric_field[:, slice_node_x])
-        magnetic_field_slices.append(magnetic_field[:, slice_node_x])
-        if first_run_samples is None:
-            samples.append(
-                (electric_field[(slice(None), *physical_region)], magnetic_field[(slice(None), *physical_region)])
+
+        for first_step_idx in range(0, step_count, steps_between_output_saves):
+            E, B = solver.advance_n_timestep(
+                simulation=simulation, n=steps_between_output_saves
             )
-        else:
-            first_E, first_B = first_run_samples[time_step_idx - 1]
-            distances.append(
-                [
-                    np.linalg.norm(electric_field[(slice(None), *physical_region)] - first_E),
-                    np.linalg.norm(magnetic_field[(slice(None), *physical_region)] - first_B),
-                    np.linalg.norm(first_E),
-                    np.linalg.norm(first_B),
-                ]
-            )
-    solver.delete_simulation(simulation)
-    print(
-        f"grid {domain.grid_shape}, {step_count} steps, {time.time() - tic:.3e} s",
-        flush=True,
-    )
-    results = {
-        "E_slices": np.array(electric_field_slices),
-        "B_slices": np.array(magnetic_field_slices),
-        "potential_gradient_norm": l2_norm(potential_gradient),
-        "physical_node_ranges": np.array(
-            [[axis.start, axis.stop] for axis in physical_region]
-        ),
-    }
-    if distances:
-        results["distances"] = np.sqrt(domain.cell_size**3) * np.array(distances)
-    return samples, results
 
+            last_step_idx = first_step_idx + steps_between_output_saves
+            np.save(f"results/{run_name}/E_{last_step_idx:06d}.npy", E)
+            np.save(f"results/{run_name}/B_{last_step_idx:06d}.npy", B)
+            print(f"step {last_step_idx}/{step_count}", flush=True)
 
-if __name__ == "__main__":
-    fdtd.reset_gpu()
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    os.makedirs("results", exist_ok=True)
-    print(
-        f"time step {time_step:.3e} s, relaxation time {relaxation_time:.3e} s "
-        f"= {relaxation_time / time_step:.2f} time steps",
-        flush=True,
-    )
-
-    tic = time.time()
-    first_run_samples, first_results = run(1, None)
-    np.savez("results/run_1.npz", **first_results)
-    _, second_results = run(2, first_run_samples)
-    np.savez("results/run_2.npz", **second_results)
-
-    distances = second_results["distances"]
-    decay_per_step = (
-        2 * vacuum_permittivity * relative_permittivity - conductivity * time_step
-    ) / (2 * vacuum_permittivity * relative_permittivity + conductivity * time_step)
-    for sample in (1, 2, round(relaxation_time / time_step) + 1, step_count):
-        elapsed = (sample - 1) * time_step
-        print(
-            f"t_n - t_1 = {elapsed:.3e} s: ||E2 - E1|| {distances[sample - 1, 0]:.3e}, "
-            f"||grad_h phi|| exp(-(t_n - t_1)/tau) "
-            f"{second_results['potential_gradient_norm'] * np.exp(-elapsed / relaxation_time):.3e}, "
-            f"||grad_h phi|| g^(n-1) "
-            f"{second_results['potential_gradient_norm'] * decay_per_step ** (sample - 1):.3e}, "
-            f"||E1|| {distances[sample - 1, 2]:.3e}, "
-            f"||B2 - B1|| / max_t ||B1|| {distances[sample - 1, 1] / distances[:, 3].max():.3e}",
-            flush=True,
-        )
-    print("Elapsed time is %e seconds." % (time.time() - tic))
+        solver.delete_simulation(simulation)
 
     fdtd.reset_gpu()
 

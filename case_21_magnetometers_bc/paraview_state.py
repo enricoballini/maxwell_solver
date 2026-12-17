@@ -44,6 +44,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
 sys.path.insert(0, os.path.dirname(case_folder))
+sys.path.insert(0, os.path.join(case_folder, "reference"))
 import domain_reference  # noqa: E402
 import main_reference  # noqa: E402
 

@@ -33,6 +33,15 @@ def open_sources(view, folder, file_names, hidden_names):
     return sources, displays, last_time
 
 
+def value_range_over_time(source, name):
+    """Lowest and highest value of the scalar array name of source over all its time steps."""
+    ranges = []
+    for time in source.TimestepValues:
+        source.UpdatePipeline(time)
+        ranges.append(source.PointData[name].GetRange())
+    return [min(lowest for lowest, _ in ranges), max(highest for _, highest in ranges)]
+
+
 def add_difference(first_source, second_source, first_name, second_name, name):
     """Source with the vector array name = second_name - first_name, of two sources on the same grid and time steps."""
     both = AppendAttributes(registrationName=f"{name}_inputs", Input=[first_source, second_source])

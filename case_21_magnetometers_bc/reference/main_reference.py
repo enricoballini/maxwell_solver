@@ -1,8 +1,6 @@
 # ruff: noqa: I001
-import functools
 import json
 import os
-import time
 
 import domain_reference  # puts the folder of src and utils on the path
 import numpy as np
@@ -12,7 +10,7 @@ from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
 # The method of case_22 with synthetic magnetometers. This file sets up the problem and runs the reference: a
-# current sheet above the ground gives the data at the stations. main_reconstruction.py then simulates the ground
+# current sheet above the ground gives the data at the stations. reconstruction/main_reconstruction.py then simulates the ground
 # alone, with the data on its top face, and compares it with this run. Reference current, stations and
 # measurement times are those of case_20.
 
@@ -49,13 +47,24 @@ measurement_times = measurement_steps * time_step  # s
 duration = step_count * time_step  # s
 shape_count = spline_count_x * spline_count_y
 
+# output
+steps_between_output_saves = measurement_interval
+
 # ground
+ground_layer_count = 6  # 10 km layers of the ground model
 conductivity_file = "data/conduct.json"
 air_conductivity = 0.0  # S/m
 earth_radius = 6_371_008.8  # m
 projection_center_latitude = 63.83  # degrees, Umeå
 projection_center_longitude = 20.26  # degrees, Umeå
 projection_scale_factor = 1  # length factor at the center
+
+ground_surface_z_index = (
+    domain_reference.reference_grid.domain_start[2] + ground_layer_count
+)  # k_g
+current_sheet_z_index = ground_surface_z_index + round(
+    sheet_height / domain_reference.cell_size
+)
 
 
 def create_ground_conductivity(
@@ -170,41 +179,33 @@ def create_polynomial_pulse(times, duration):
     return 16 * scaled_times**2 * (1 - scaled_times) ** 2
 
 
-def make_sheet_current_hook(shape_currents, amplitude_series, current_sheet_z_index):
-    """add_sources_hook: J^{n+1/2} = sum_a amplitude_series[n, a] r_a on the plane
-    k = current_sheet_z_index; shape_currents = (r_a on the Ex edges, r_a on the Ey edges).
+# source current
+shape_currents = create_shape_currents(
+    spline_count_x, spline_count_y, domain_reference.reference_grid
+)
+
+
+def compute_reference_amplitudes(time):
+    """Stream function amplitudes (A) of the reference current, one per shape."""
+    return reference_current * create_polynomial_pulse(time, duration) * np.ones(shape_count)
+
+
+def source_current(position, time):
+    """J (A/m^2) at position (x, y, z) and time: sum_a amplitudes[a] r_a on the plane of the sheet.
+
+    shape_currents = (r_a on the Ex edges, r_a on the Ey edges), constant over each cell.
     """
+    x, y, z = position
+    cell_size = domain_reference.cell_size
+    cell_i, cell_j = (np.floor(axis / cell_size).astype(int) for axis in (x, y))
+    is_on_sheet = np.abs(z - current_sheet_z_index * cell_size) < cell_size / 2
 
-    def add_sources_hook(gpu_solver_pointer, step):
-        for axis, shape_current in zip("xy", shape_currents):
-            fdtd.add_current_density(
-                gpu_solver_pointer,
-                axis,
-                (0, 0, current_sheet_z_index),
-                np.tensordot(amplitude_series[step], shape_current, 1)[:, :, None],
-            )
-
-    return add_sources_hook
-
-
-def simulate(create_simulation, add_sources_hook, storing_interval):
-    """One simulation, printing the progress at every storing. Returns E and B stored every
-    storing_interval steps, both of shape (times, 3, *grid_shape).
-    """
-    simulation = create_simulation(
-        source_current=None, add_sources_hook=add_sources_hook
-    )
-    electric_field_samples, magnetic_field_samples = [], []
-    for first_step_idx in range(0, step_count, storing_interval):
-        last_step_idx = first_step_idx + storing_interval
-        electric_field, magnetic_field = solver.advance_n_timestep(
-            simulation=simulation, n=storing_interval
-        )
-        electric_field_samples.append(electric_field)
-        magnetic_field_samples.append(magnetic_field)
-        print(f"step {last_step_idx}/{step_count}", flush=True)
-    solver.delete_simulation(simulation)
-    return np.array(electric_field_samples), np.array(magnetic_field_samples)
+    amplitudes = compute_reference_amplitudes(time)
+    current_density = np.zeros((3, *position.shape[1:]))
+    for component, shape_current in enumerate(shape_currents):
+        sheet_current = np.tensordot(amplitudes, shape_current, 1)
+        current_density[component] = sheet_current[cell_i, cell_j] * is_on_sheet
+    return current_density
 
 
 def choose_station_nodes(station_count, station_seed, grid):
@@ -219,25 +220,10 @@ def choose_station_nodes(station_count, station_seed, grid):
     ) + np.array(grid.domain_start[:2])
 
 
-create_simulation = functools.partial(
-    solver.create_simulation,
-    vacuum_permeability=vacuum_permeability,
-    vacuum_permittivity=vacuum_permittivity,
-    relative_permittivity=(relative_permittivity,) * 3,
-    time_step=time_step,
-    alpha_max=alpha_max,
-    pml_grading_order=pml_grading_order,
-    pml_alpha_grading_order=pml_alpha_grading_order,
-    pml_kappa_max=pml_kappa_max,
-    pml_sigma_max_factor=pml_sigma_max_factor,
-)
-
-
 if __name__ == "__main__":
     fdtd.reset_gpu()
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    os.makedirs("results", exist_ok=True)
-    tic = time.time()
+    os.makedirs("../results/reference", exist_ok=True)
 
     preprocess.check_domain_lengths(
         (
@@ -256,49 +242,60 @@ if __name__ == "__main__":
         vacuum_permittivity,
     )
 
+    grid = domain_reference.reference_grid
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
-        domain_reference.reference_grid,
+        grid,
         projection_center_latitude,
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
     )
-    ground_surface_z_index = (
-        domain_reference.reference_grid.domain_start[2] + ground_conductivity.shape[2]
-    )  # k_g
-    current_sheet_z_index = ground_surface_z_index + round(
-        sheet_height / domain_reference.cell_size
-    )
-    shape_currents = create_shape_currents(
-        spline_count_x, spline_count_y, domain_reference.reference_grid
-    )
-    source_times = (np.arange(step_count) + 0.5) * time_step  # s, t_{n+1/2}
+    assert ground_conductivity.shape[2] == ground_layer_count
+    conductivity = create_conductivity(ground_conductivity, air_conductivity, grid)
+
+    boundary_condition_data_per_face = {}  # no PMC, only PML
 
     print("reference run: sheet current, ground below", flush=True)
-
-    reference_electric_fields, reference_magnetic_fields = simulate(
-        create_simulation=functools.partial(
-            create_simulation,
-            conductivity=create_conductivity(
-                ground_conductivity, air_conductivity, domain_reference.reference_grid
-            ),
-            grid=domain_reference.reference_grid,
-            boundary_condition_data_per_face={},
-        ),
-        add_sources_hook=make_sheet_current_hook(
-            shape_currents,
-            reference_current
-            * create_polynomial_pulse(source_times, duration)[:, None]
-            * np.ones(shape_count),
+    simulation = solver.create_simulation(
+        vacuum_permeability=vacuum_permeability,
+        vacuum_permittivity=vacuum_permittivity,
+        conductivity=conductivity,
+        relative_permittivity=(relative_permittivity,) * 3,
+        #
+        grid=grid,
+        time_step=time_step,
+        boundary_condition_data_per_face=boundary_condition_data_per_face,
+        alpha_max=alpha_max,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
+        #
+        source_current=source_current,
+        source_box_indices=[
+            0,
+            grid.shape[0] - 1,
+            0,
+            grid.shape[1] - 1,
             current_sheet_z_index,
-        ),
-        storing_interval=measurement_interval,
+            current_sheet_z_index,
+        ],
+        add_sources_hook=None,
     )
-    np.save("results/E_reference.npy", reference_electric_fields)
-    np.save("results/B_reference.npy", reference_magnetic_fields)
+
+    for first_step_idx in range(0, step_count, steps_between_output_saves):
+        E, B = solver.advance_n_timestep(
+            simulation=simulation, n=steps_between_output_saves
+        )
+
+        last_step_idx = first_step_idx + steps_between_output_saves
+        np.save(f"../results/reference/E_{last_step_idx:06d}.npy", E)
+        np.save(f"../results/reference/B_{last_step_idx:06d}.npy", B)
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+
+    solver.delete_simulation(simulation)
 
     fdtd.reset_gpu()
 
-    print(f"Elapsed time is {time.time() - tic:.0f} seconds.")
     print("Done!")

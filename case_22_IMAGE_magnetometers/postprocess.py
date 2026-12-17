@@ -1,29 +1,42 @@
 import os
 
+import domain
 import main
 import matplotlib.pyplot as plt
 import numpy as np
 from utils import interpolation, station_figures
 
 # Plots of the three components of B at the stations: the data (with the ramp before t_0) and the
-# simulation, and their difference. Reads results/stations.npz of main.py.
+# simulation, and their difference. Reads the B_<step>.npy files of main.py in results/.
 
 nanotesla = 1 / main.tesla_per_nanotesla
 seconds_per_minute = 60
 
 
-def compute_data_at_samples(results):
+def compute_data_at_samples(station_field, sample_times):
     """The data B (nT) at the sample times: piecewise linear in time and the ramp before t_0, as
     the boundary data of the simulation, shape (samples, stations, 3)."""
     return nanotesla * np.array(
         [
             interpolation.interpolate_in_time(
-                results["data_times"],
-                results["data_field"],
-                sample_time,
-                float(results["ramp_start_time"]),
+                main.data_step_times, station_field, sample_time, main.ramp_start_time
             )
-            for sample_time in results["sample_times"]
+            for sample_time in sample_times
+        ]
+    )
+
+
+def sample_simulated_field(station_positions, sample_steps):
+    """The simulated B (nT) at the stations at the saved steps, shape (samples, stations, 3)."""
+    return nanotesla * np.array(
+        [
+            interpolation.sample_stations(
+                np.load(f"results/B_{step:06d}.npy"),
+                station_positions,
+                main.ground_surface_z_index,
+                domain.cell_size,
+            )
+            for step in sample_steps
         ]
     )
 
@@ -33,13 +46,16 @@ if __name__ == "__main__":
     os.makedirs("results/figures", exist_ok=True)
     plt.rcParams.update({"text.usetex": True, "font.family": "serif"})
 
-    results = np.load("results/stations.npz")
-    station_codes = results["station_codes"]
-    data = compute_data_at_samples(results)
-    simulated = nanotesla * results["simulated_field"]
-    minutes_after_t0 = (
-        results["sample_times"] - results["data_times"][0]
-    ) / seconds_per_minute
+    station_codes, station_positions, station_field = main.read_station_data()
+    sample_steps = np.arange(
+        main.steps_between_output_saves,
+        main.step_count + 1,
+        main.steps_between_output_saves,
+    )
+    sample_times = sample_steps * main.time_step
+    data = compute_data_at_samples(station_field, sample_times)
+    simulated = sample_simulated_field(station_positions, sample_steps)
+    minutes_after_t0 = (sample_times - main.data_step_times[0]) / seconds_per_minute
 
     window_rms = {
         name: station_figures.compute_window_rms(values, minutes_after_t0, 0)

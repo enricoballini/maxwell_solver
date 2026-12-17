@@ -1,15 +1,20 @@
 # ruff: noqa: I001
 import os
+import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import BoundaryNorm
 
-import compare
-import domain_reconstruction
-import domain_reference
-import main_reference
-from utils import station_figures
+
+case_folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(case_folder, "reference"))
+sys.path.insert(0, os.path.join(case_folder, "reconstruction"))
+import compare  # noqa: E402
+import domain_reconstruction  # noqa: E402
+import domain_reference  # noqa: E402
+import main_reference  # noqa: E402
+from utils import results, station_figures  # noqa: E402
 
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
 
@@ -19,14 +24,17 @@ color_bin_count = 10
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs("results/figures", exist_ok=True)
-reference = {name: np.load(f"results/{name}_reference.npy") for name in "EB"}
-reconstructed = {name: np.load(f"results/{name}_reconstructed.npy") for name in "EB"}
+reference = {
+    name: results.load_field_series("results/reference", name)
+    for name in "EB"
+}
+reconstructed = {name: results.load_field_series("results/reconstruction", name) for name in "EB"}
 stations = np.load("results/stations.npz")
 measurement_times = stations["data_times"]
 ground_surface_z_index = (
     domain_reference.reference_grid.domain_start[2]
     + main_reference.create_ground_conductivity(
-        main_reference.conductivity_file,
+        os.path.join("reference", main_reference.conductivity_file),
         domain_reference.reference_grid,
         main_reference.projection_center_latitude,
         main_reference.projection_center_longitude,

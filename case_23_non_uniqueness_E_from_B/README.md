@@ -16,7 +16,7 @@ This $\sigma$ gives $\tau = 44\ \mu$s $= 11.7$ steps, so the decay is visible
 - Run 1: $\mathbf E_1$, $\mathbf B$ from zero fields.
 - Run 2: run 1 plus $\nabla_h\phi$ added to $\mathbf E^1$ at the first step, with $\phi$ the $\cos^2$ bump of
   radius 30 km in the middle of the domain, $\max|\nabla\phi| = 10^4$ V/m. It is added with
-  `add_current_density` (the current $J = -\nabla_h\phi\,(2\varepsilon_0 + \sigma\Delta t)/(2\Delta t)$ for one step), so `src` is unchanged.
+  `source_current_run_2` (the current $J = -\nabla_h\phi\,(2\varepsilon_0 + \sigma\Delta t)/(2\Delta t)$ in the first step only).
 
 ## Run
 
@@ -27,8 +27,8 @@ This $\sigma$ gives $\tau = 44\ \mu$s $= 11.7$ steps, so the decay is visible
 
 ## ParaView
 
-`main.py` saves the full fields of every second step (`snapshot_interval`, about 480 MB in `results/`) of both runs.
-`postprocess.py` writes them as `results/paraview/{E1,B1,E2,B2}.pvd` with the grids and boxes,
+`main.py` saves the full fields of every step of both runs in `results/run_1/` and `results/run_2/` (`E_<step>.npy`, `B_<step>.npy`, about 840 MB).
+`postprocess.py` writes every second step (`snapshot_interval`) as `results/paraview/{E1,B1,E2,B2}.pvd` with the grids and boxes,
 and `paraview_state.py` (pvbatch) writes `fields.pvsm`. Pipeline order: boxes and grids, then the sheet current $\mathbf K$ (`K.pvd`, A/m, along $x$ on the plane $z = 0$), then $\mathbf E_1$, $\mathbf B_1$, then $\mathbf E_2$, $\mathbf B_2$,
 then the differences $\mathbf E_2 - \mathbf E_1$, $\mathbf B_2 - \mathbf B_1$ (filters of the pipeline).
 Four tabs. "Source": one view of the sheet $|\mathbf K|$ (linear scale up to its value at the last snapshot) with arrows along $x$. "Case 1", "Case 2", "Difference": each split in two views ($|\mathbf E|$ left, $|\mathbf B|$ right): slice across $x$ through the bump and the sheet,

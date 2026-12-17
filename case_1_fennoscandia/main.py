@@ -1,12 +1,11 @@
 # ruff: noqa: I001
 import os
-import time
 
 import domain  # puts the folder of src and utils on the path
 import h5py
 import numpy as np
 from src import fdtd, solver
-from utils import preprocess, sources
+from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
 
@@ -26,8 +25,7 @@ pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
-# line current
-current_axis = "x"
+# line current along x: first and last node along x, y, z
 current_indices = [1, 249, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1
 
 # ground
@@ -69,26 +67,34 @@ def create_conductivity(ground_conductivity, air_conductivity, grid):
     return conductivity
 
 
-def create_source(step_count, time_step):
-    """Gaussian line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+# source current
+def line_current(time):
+    """Gaussian line current (A) at time."""
     current_peak = 100e3  # A
     current_peak_time = 5  # s
     current_fwhm = 10  # s
     fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
     standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
-    current_times = np.arange(step_count) * time_step + time_step / 2  # s
     return current_peak * np.exp(
-        -((current_times - current_peak_time) ** 2) / (2 * standard_deviation**2)
+        -((time - current_peak_time) ** 2) / (2 * standard_deviation**2)
     )
 
 
-def save_output(time_step_idx, electric_field, magnetic_field):
-    np.savez(
-        f"results/fields_{time_step_idx:06d}.npz",
-        step=time_step_idx,
-        E=electric_field,
-        B=magnetic_field,
+def source_current(position, time):
+    """J (A/m^2) at position (x, y, z) and time: the line current along x on the nodes current_indices."""
+    x, y, z = position
+    cell_size = domain.cell_size
+    first_i, last_i, line_j, _, line_k, _ = current_indices
+
+    is_on_line = (
+        (x > first_i * cell_size)
+        & (x < (last_i + 1) * cell_size)
+        & (np.abs(y - line_j * cell_size) < cell_size / 2)
+        & (np.abs(z - line_k * cell_size) < cell_size / 2)
     )
+    current_density = np.zeros((3, *position.shape[1:]))
+    current_density[0] = line_current(time) / cell_size**2 * is_on_line
+    return current_density
 
 
 if __name__ == "__main__":
@@ -110,47 +116,47 @@ if __name__ == "__main__":
         vacuum_permittivity,
     )
 
-    source_current = create_source(step_count, time_step)
-    np.savez("results/source.npz", dt=time_step, g=source_current)
+    grid = domain.grid
     ground_conductivity = create_ground_conductivity(
         soil_labels_file, soil_materials_file, domain.cell_size
     )
     conductivity = create_conductivity(
-        ground_conductivity, air_conductivity, domain.grid
+        ground_conductivity, air_conductivity, grid
     )
 
-    tic = time.time()
+    boundary_condition_data_per_face = {}  # no PMC, only PML
+
     simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        grid=domain.grid,
+        #
+        grid=grid,
         time_step=time_step,
-        boundary_condition_data_per_face={},
+        boundary_condition_data_per_face=boundary_condition_data_per_face,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
-        source_current=None,
-        add_sources_hook=sources.make_box_current_hook(
-            current_axis=current_axis,
-            box_indices=current_indices,
-            current_series=source_current,
-            cell_size=domain.cell_size,
-        ),
+        source_current=source_current,
+        source_box_indices=current_indices,
+        add_sources_hook=None,
     )
+
     for first_step_idx in range(0, step_count, steps_between_output_saves):
-        last_step_idx = first_step_idx + steps_between_output_saves
-        electric_field, magnetic_field = solver.advance_n_timestep(
+        E, B = solver.advance_n_timestep(
             simulation=simulation, n=steps_between_output_saves
         )
-        save_output(last_step_idx, electric_field, magnetic_field)
-        print(f"step {last_step_idx}/{step_count}, elapsed {time.time() - tic:.1f} s", flush=True)
+
+        last_step_idx = first_step_idx + steps_between_output_saves
+        np.save(f"results/E_{last_step_idx:06d}.npy", E)
+        np.save(f"results/B_{last_step_idx:06d}.npy", B)
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+
     solver.delete_simulation(simulation)
-    print("Elapsed time is %f seconds." % (time.time() - tic))
 
     fdtd.reset_gpu()
 

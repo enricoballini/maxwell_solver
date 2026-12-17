@@ -4,9 +4,9 @@ import os
 import domain
 import main
 import numpy as np
-from utils import preprocess, vtk_files  # noqa: E402
+from utils import preprocess, results, vtk_files  # noqa: E402
 
-# Writes the results of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
+# Solves for the reconstructed current, superposes its fields, prints the checks and writes the results of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # Time series at the measurement times:
 #   reference_E.pvd, reference_B.pvd, reconstructed_E.pvd, reconstructed_B.pvd: arrays E (V/km), B (nT) on the primal and dual nodes;
 #   green_NN_E.pvd, green_NN_B.pvd: Green's function of the shape NN for the first measurement time, arrays green_E (V/km per kA), green_B (nT per kA);
@@ -45,12 +45,79 @@ ground_conductivity = main.create_ground_conductivity(
 cell_km = domain.cell_size / 1e3
 spacing_km = (cell_km, cell_km, cell_km)
 pml_size = domain.pml_size
-surface_index = pml_size + ground_conductivity.shape[2]
-sheet_node = surface_index + round(main.sheet_height / domain.cell_size)
+surface_index = main.surface_index
+sheet_node = main.sheet_node
 domain_shape = list(domain.grid.domain_shape)
 extended_shape = list(domain.grid.shape)
 in_pml = np.ones(extended_shape)
 in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
+
+
+def superpose_green_fields(green_fields, amplitudes):
+    """sum_a sum_{j <= i} amplitudes[j, a] w_a(time i - j) at every measurement time i.
+
+    green_fields: iterable over the shapes a of arrays (times, 3, *grid_shape);
+    amplitudes: (times, shapes).
+    """
+    superposition = 0
+    for shape_index, fields in enumerate(green_fields):
+        shifted_sum = np.zeros_like(fields)
+        for time_index in range(len(fields)):
+            for source_time_index in range(time_index + 1):
+                shifted_sum[time_index] += (
+                    amplitudes[source_time_index, shape_index]
+                    * fields[time_index - source_time_index]
+                )
+        superposition = superposition + shifted_sum
+    return superposition
+
+
+def relative_difference(values, reference_values):
+    return np.linalg.norm(values - reference_values) / np.linalg.norm(reference_values)
+
+
+def norms_per_time(values):
+    """Euclidean norm of each entry along the first axis."""
+    return np.linalg.norm(values.reshape(len(values), -1), axis=1)
+
+
+def print_checks(
+    station_nodes, data, green_matrix, amplitudes, reference_amplitudes, shape_currents, reference_fields, reconstructed_fields
+):
+    check_fields = {name: results.load_field_series("results/check", name) for name in "EB"}
+    check_data = main.sample_stations(check_fields["B"], station_nodes, surface_index)
+    print(f"station cells (i, j): {station_nodes.tolist()}")
+    print(f"G: {green_matrix.shape}, condition number {np.linalg.cond(green_matrix):.2e}")
+    print(
+        "G f_mu against the data:                      "
+        f"{relative_difference(green_matrix @ amplitudes.ravel(), data.ravel()):.1e}"
+    )
+    print(f"check run against the data at the stations:   {relative_difference(check_data, data):.1e}")
+    for name in "EB":
+        print(
+            f"superposition against the check run, {name}:       "
+            f"{relative_difference(reconstructed_fields[name], check_fields[name]):.1e}"
+        )
+    print(
+        "\ndifference reconstruction - reference, divided by the largest reference norm\n"
+        "  time (s)   current        E        B   (E, B: physical domain)"
+    )
+    currents, reference_currents = (
+        np.array([np.tensordot(shape_amplitudes, shape_current, 1) for shape_current in shape_currents])
+        for shape_amplitudes in (amplitudes, reference_amplitudes)
+    )
+    differences = [
+        norms_per_time(np.swapaxes(currents - reference_currents, 0, 1))
+        / norms_per_time(np.swapaxes(reference_currents, 0, 1)).max()
+    ]
+    physical_domain = (..., *domain.grid.domain_nodes)
+    for name in "EB":
+        differences.append(
+            norms_per_time((reconstructed_fields[name] - reference_fields[name])[physical_domain])
+            / norms_per_time(reference_fields[name][physical_domain]).max()
+        )
+    for measurement_time, *time_differences in zip(main.measurement_times, *differences):
+        print(f"{measurement_time:10.3f}  " + " ".join(f"{difference:8.1e}" for difference in time_differences))
 
 
 def position_km(index_x, index_y, index_z):
@@ -162,24 +229,43 @@ vtk_files.write_image_data(
     {"sigma": np.moveaxis(conductivity, 0, -1), "pml": in_pml},
 )
 
-inversion = np.load("results/inversion.npz")
-times = inversion["measurement_steps"] * main.time_step
+station_nodes = main.choose_station_nodes(main.station_count, main.station_seed, domain.grid)
+data, green_matrix, amplitudes = main.invert_measurements(station_nodes)
+times = main.measurement_times
 station_crosses = []
-for station_i, station_j in inversion["station_nodes"]:
+for station_i, station_j in station_nodes:
     center = position_km(station_i + 0.5, station_j + 0.5, surface_index)
     for direction in np.eye(3)[:2]:
         station_crosses.append(np.array([center - station_cross_half_length * direction, center + station_cross_half_length * direction]))
 vtk_files.write_polylines("results/paraview/stations.vtp", station_crosses)
 
 shape_currents = main.create_shape_currents(main.spline_count_x, main.spline_count_y, domain.grid)
-write_current_series("reference_current", inversion["reference_amplitudes"], shape_currents, times)
-write_current_series("reconstructed_current", inversion["amplitudes"], shape_currents, times)
+reference_amplitudes = np.array([main.compute_reference_amplitudes(time) for time in times])
+write_current_series("reference_current", reference_amplitudes, shape_currents, times)
+write_current_series("reconstructed_current", amplitudes, shape_currents, times)
 
-field_files = [("reference", "reference.npz", "", 1), ("reconstructed", "reconstructed.npz", "", 1)]
-field_files += [(f"green_{a:02d}", f"green_{a:02d}.npz", "green_", amperes_per_kiloampere) for a in range(main.spline_count_x * main.spline_count_y)]
-for name, file_name, array_prefix, amplitude_scale in field_files:
+reference_fields = {name: results.load_field_series("results/reference", name) for name in "EB"}
+reconstructed_fields = {
+    name: superpose_green_fields(
+        (results.load_field_series(f"results/green_{shape_index:02d}", name) for shape_index in range(main.shape_count)),
+        amplitudes,
+    )
+    for name in "EB"
+}
+print_checks(
+    station_nodes, data, green_matrix, amplitudes, reference_amplitudes, shape_currents, reference_fields, reconstructed_fields
+)
+
+green_names = [f"green_{shape_index:02d}" for shape_index in range(main.shape_count)]
+for name in ["reference", "reconstructed", *green_names]:
     print(f"writing {name}", flush=True)
-    fields = np.load(f"results/{file_name}")
+    if name == "reference":
+        fields, array_prefix, amplitude_scale = reference_fields, "", 1
+    elif name == "reconstructed":
+        fields, array_prefix, amplitude_scale = reconstructed_fields, "", 1
+    else:
+        fields = {field_name: results.load_field_series(f"results/{name}", field_name) for field_name in "EB"}
+        array_prefix, amplitude_scale = "green_", amperes_per_kiloampere
     write_field_series(f"{name}_E", f"{array_prefix}E", fields["E"], volts_per_kilometer_per_volt_per_meter * amplitude_scale, 0, times)
     write_field_series(f"{name}_B", f"{array_prefix}B", fields["B"], nanotesla_per_tesla * amplitude_scale, 0.5, times)
 
@@ -196,7 +282,7 @@ for shape_index in range(main.spline_count_x * main.spline_count_y):
     panel = np.array(divmod(shape_index, main.spline_count_y))
     first_i, first_j = panel * panel_step
     nodes = (slice(first_i, first_i + panel_shape[0]), slice(first_j, first_j + panel_shape[1]), 0)
-    first_time_field = np.load(f"results/green_{shape_index:02d}.npz")["B"][0]
+    first_time_field = np.load(f"results/green_{shape_index:02d}/B_{main.measurement_steps[0]:06d}.npy")
     green_mosaic[nodes] = np.moveaxis(first_time_field[:, :, :, surface_index], 0, -1) * nanotesla_per_tesla * amperes_per_kiloampere
     inside_panel[nodes] = 1
     offset = np.array([*(panel * panel_step * cell_km), 0])

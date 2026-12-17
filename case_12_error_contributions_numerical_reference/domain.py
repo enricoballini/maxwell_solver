@@ -4,6 +4,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.grid import Grid
 
 # grid of refinement 1; refinement m divides cell_size by m and keeps the faces in place
 cell_size = 2_000  # m # same cell size in each direction x,y,z
@@ -25,4 +26,22 @@ def grid_shape(space_refinement):
     return tuple(
         node_index(domain_length + 2 * pml_width, space_refinement) + 1
         for domain_length in (domain_x_length, domain_y_length, domain_z_length)
+    )
+
+
+def create_grid(space_refinement):
+    refined_cell_size = cell_size / space_refinement
+    return Grid(
+        cell_size=refined_cell_size,
+        domain_xyz_lengths=tuple(
+            (node_count - 2 * pml_layer_count) * refined_cell_size
+            for node_count in grid_shape(space_refinement)
+        ),
+        boundary_condition_x_low="pml",
+        boundary_condition_x_high="pml",
+        boundary_condition_y_low="pml",
+        boundary_condition_y_high="pml",
+        boundary_condition_z_low="pml",
+        boundary_condition_z_high="pml",
+        pml_layer_count=pml_layer_count,
     )

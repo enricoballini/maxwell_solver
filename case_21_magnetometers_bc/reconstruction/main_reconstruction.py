@@ -1,0 +1,243 @@
+# ruff: noqa: I001
+import json
+import os
+
+import domain_reconstruction  # puts the folder of src and utils on the path
+import numpy as np
+from src import fdtd, solver
+from utils import interpolation, preprocess, results
+
+# The ground alone with the data of the reference run (reference/main_reference.py) on its top face (PMC), PML
+# on the other five faces, no source. compare.py then compares it with the reference.
+# Independent of reference/ except for its B_<step>.npy files: every value below that is also in
+# main_reference.py (time step, step count, measurement times, stations, ground, PML) is a copy, keep them equal.
+
+reference_results_folder = "../results/reference"
+
+speed_of_light = 299792458  # m/s
+vacuum_permeability = 4 * np.pi * 1e-7  # H/m
+vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
+relative_permittivity = 1
+
+time_step = 0.99 * domain_reconstruction.cell_size / (np.sqrt(3) * speed_of_light)  # s
+step_count = 150_000
+
+# boundary conditions: PML on five faces, as in the reference run
+alpha_max = 1e-8
+pml_grading_order = 3
+pml_alpha_grading_order = 1
+pml_kappa_max = 1
+pml_sigma_max_factor = 0.8
+
+# stations: random cells of the ground, the magnetometer at the centre of the cell
+station_count = 5  # n_stations
+station_seed = 0
+
+# measurement times: equally spaced, the last one at the end of the time window
+measurement_count = 10  # n_times
+measurement_interval = step_count // measurement_count  # steps
+measurement_times = (
+    measurement_interval * np.arange(1, measurement_count + 1) * time_step
+)  # s
+
+# ground
+conductivity_file = "data/conduct.json"
+air_conductivity = 0.0  # S/m
+earth_radius = 6_371_008.8  # m
+projection_center_latitude = 63.83  # degrees, Umeå
+projection_center_longitude = 20.26  # degrees, Umeå
+projection_scale_factor = 1  # length factor at the center
+
+# boundary data
+interpolation_exponent = 4  # p
+gradient_correction_factor = 1  # nu
+ramp_start_time = (
+    0.0  # s, quiet start: B = 0 until here, linear ramp to the first measurement
+)
+
+# output
+steps_between_output_saves = measurement_interval
+
+
+def create_ground_conductivity(
+    conductivity_file,
+    grid,
+    projection_center_latitude,
+    projection_center_longitude,
+    projection_scale_factor,
+    earth_radius,
+):
+    """Conductivity (S/m) of the ground in the physical domain, as in case_20.
+
+    Shape (nodes along x, nodes along y, layers), the bottom layer first.
+    """
+    # Electrical conductivity models, provided by LTU - Luleå University of Technology - SE, https://creativecommons.org/licenses/by-nc/4.0/.
+    # Accessed on 30-11-2026 through the EPOS ICS-C portal (https://www.ics-c.epos-eu.org/), search "Electrical conductivity models".
+    # The origin of x and y of the raw data (south-west corner of the model) lies at latitude 50 deg, longitude 0 deg.
+    with open(conductivity_file) as file:
+        ground_model = json.load(file)["Model"]
+
+    data_point_positions = preprocess.stereographic_projection(
+        np.array(ground_model["Latitude"]),
+        np.array(ground_model["Longitude"]),
+        projection_center_latitude,
+        projection_center_longitude,
+        projection_scale_factor,
+        earth_radius,
+    )  # m, the projection center is at (0, 0)
+    domain_center = grid.cell_size * np.array(grid.domain_shape[:2]) / 2  # m
+    nearest_data_point = preprocess.nearest_data_point_indices(
+        data_point_positions + domain_center, grid.cell_size, grid.domain_shape[:2]
+    )
+
+    # conductance (S) of the six 10 km layers, bottom to top
+    layer_conductance = np.array(
+        [ground_model[f"Crust{top:02d}_{top + 10}km"] for top in range(50, -1, -10)]
+    )
+    # water and sediments lie within the top 10 km
+    layer_conductance[-1] += np.add(ground_model["Water"], ground_model["Sediments"])
+    assert grid.cell_size == 10e3  # one cell per layer
+    return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
+
+
+def create_conductivity(ground_conductivity, air_conductivity, grid):
+    """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
+
+    Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
+    layer and the air. The boundary layers repeat the values on the boundary of the physical
+    domain, orthogonal to the boundary.
+    """
+    ground_layer_count = ground_conductivity.shape[2]
+    air_layer_count = grid.domain_shape[2] - ground_layer_count
+    air_layers = np.full((*grid.domain_shape[:2], air_layer_count), air_conductivity)
+    domain_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
+    domain_conductivity = np.stack([domain_layers] * 3)
+    x_edges, y_edges = domain_conductivity[:2]
+    surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
+    x_edges[:, :, ground_layer_count] = surface_conductivity
+    y_edges[:, :, ground_layer_count] = surface_conductivity
+    padding = [(0, 0)] + [grid.layer_counts[axis] for axis in "xyz"]
+    return np.pad(domain_conductivity, padding, mode="edge")
+
+
+def choose_station_nodes(station_count, station_seed, grid):
+    """Grid indices (i, j) of station_count different random cells of the physical
+    domain, shape (station_count, 2).
+    """
+    cell_numbers = np.random.default_rng(station_seed).choice(
+        grid.domain_shape[0] * grid.domain_shape[1], station_count, replace=False
+    )
+    return np.column_stack(
+        np.unravel_index(cell_numbers, grid.domain_shape[:2])
+    ) + np.array(grid.domain_start[:2])
+
+
+if __name__ == "__main__":
+    fdtd.reset_gpu()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs("../results/reconstruction", exist_ok=True)
+
+    grid = domain_reconstruction.ground_grid
+    preprocess.check_domain_lengths(
+        (
+            domain_reconstruction.domain_x_length,
+            domain_reconstruction.domain_y_length,
+            domain_reconstruction.domain_z_length,
+        ),
+        domain_reconstruction.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain_reconstruction.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+
+    ground_conductivity = create_ground_conductivity(
+        conductivity_file,
+        grid,
+        projection_center_latitude,
+        projection_center_longitude,
+        projection_scale_factor,
+        earth_radius,
+    )
+    ground_surface_z_index = (
+        grid.domain_start[2] + ground_conductivity.shape[2]
+    )  # k_g
+    assert (
+        ground_surface_z_index == grid.shape[2] - 2
+    )  # the wall of the top face
+    station_nodes = choose_station_nodes(station_count, station_seed, grid)
+    station_positions = domain_reconstruction.cell_size * (
+        station_nodes + 0.5
+    )  # m from the node (0, 0)
+
+    # synthetic magnetometers: B of the reference at the stations at the measurement times,
+    # and the boundary data on the plane of the top face, from t = 0 (B = 0) to the data
+    reference_magnetic_fields = results.load_field_series(reference_results_folder, "B")
+    data = np.array(
+        [
+            interpolation.sample_stations(
+                magnetic_field,
+                station_positions,
+                ground_surface_z_index,
+                domain_reconstruction.cell_size,
+            )
+            for magnetic_field in reference_magnetic_fields
+        ]
+    ).astype(float)  # T, shape (times, stations, 3)
+    boundary_fields = interpolation.create_boundary_fields(
+        data,
+        station_positions,
+        grid.shape[:2],
+        domain_reconstruction.cell_size,
+        interpolation_exponent,
+        gradient_correction_factor,
+        vacuum_permeability,
+    )
+
+    conductivity = create_conductivity(ground_conductivity, air_conductivity, grid)
+
+    boundary_condition_data_per_face = {
+        "z_high": interpolation.make_boundary_data(
+            measurement_times, boundary_fields, ramp_start_time, time_step
+        )
+    }
+
+    print("boundary condition run: B_x, B_y from the stations", flush=True)
+    simulation = solver.create_simulation(
+        vacuum_permeability=vacuum_permeability,
+        vacuum_permittivity=vacuum_permittivity,
+        conductivity=conductivity,
+        relative_permittivity=(relative_permittivity,) * 3,
+        #
+        grid=grid,
+        time_step=time_step,
+        boundary_condition_data_per_face=boundary_condition_data_per_face,
+        alpha_max=alpha_max,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
+        #
+        source_current=None,  # the boundary data drive the fields
+        add_sources_hook=None,
+    )
+
+    for first_step_idx in range(0, step_count, steps_between_output_saves):
+        E, B = solver.advance_n_timestep(
+            simulation=simulation, n=steps_between_output_saves
+        )
+
+        last_step_idx = first_step_idx + steps_between_output_saves
+        np.save(f"../results/reconstruction/E_{last_step_idx:06d}.npy", E)
+        np.save(f"../results/reconstruction/B_{last_step_idx:06d}.npy", B)
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+
+    solver.delete_simulation(simulation)
+
+    fdtd.reset_gpu()
+
+    print("Done!")

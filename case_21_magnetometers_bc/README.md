@@ -5,9 +5,16 @@ boundary condition $\mathbf e_z\times\mathbf B = \mathbf e_z\times\overline{\mat
 $\mathbf E$ and $\mathbf B$ on the ground? Here the magnetometers are synthetic, taken from a reference run, so the
 answer is known; case_22 is the same method with the IMAGE data.
 
+Two independent simulations, each in its own folder with its own `data/conduct.json`:
+`reference/` (the reference run that makes the synthetic data) and `reconstruction/` (the ground alone with the data on
+its top face). The reconstruction reads only the `B_<step>.npy` files of `results/reference/`; the values it shares with the reference
+(time step, steps, measurement times, stations, ground, PML) are copied in `reconstruction/main_reconstruction.py`, and
+`compare.py` checks that they are equal. `compare.py`, `figures.py`, `postprocess.py` and `paraview_state.py` in this folder
+use both.
+
 Theory: `notes-umea/03_physics.tex`, "B data", "Implemented approach: synthetic data before $t_0$".
-The grid of each run is in `domain_reference.py` and `domain_reconstruction.py`; the problem and the reference run
-are in `main_reference.py`, the reconstruction in `main_reconstruction.py`.
+The grid and the problem of the reference run are in `reference/domain_reference.py` and `reference/main_reference.py`, the grid and
+the reconstruction in `reconstruction/domain_reconstruction.py` and `reconstruction/main_reconstruction.py`.
 
 ## Same problem as case_20
 
@@ -16,7 +23,7 @@ results can be compared:
 
 - 600 km x 600 km on Umeå, 10 km cells, 10 PML cells on every PML face, 150 000 steps (2.86 s);
 - reference: the current vortex of case_20 on $z_0 = 100$ km (3 x 3 cubic B-splines on the whole grid,
-  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; `results/E_reference.npy` and `B_reference.npy` are
+  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; the fields in `results/reference/` are
   identical to case_20's;
 - 3 stations in random cells of the physical domain (seed 0), the same cells as case_20, the magnetometer at
   the centre of the cell;
@@ -25,14 +32,14 @@ results can be compared:
 ## Run
 
 ```
-./run.sh                # main_reference.py, then main_reconstruction.py (reads results/E_reference.npy and B_reference.npy); output in results/log_reference.txt and results/log_reconstruction.txt
+./run.sh                # reference/main_reference.py, then reconstruction/main_reconstruction.py (reads B of results/reference/); output in results/reference/log_reference.txt and results/reconstruction/log_reconstruction.txt
 ./run_postprocess.sh    # compare.py (comparison, stations.npz), figures, ParaView files; then open results/paraview/fields.pvsm
 ```
 
 ## Method
 
-1. **Reference** (`main_reference.py`): as in case_20, all faces `pml`.
-2. **Synthetic data** (`main_reconstruction.py` from here on): $\mathbf B$ of the reference at the 3 stations at the 10 measurement times
+1. **Reference** (`reference/main_reference.py`): as in case_20, all faces `pml`.
+2. **Synthetic data** (`reconstruction/main_reconstruction.py` from here on): $\mathbf B$ of the reference at the 3 stations at the 10 measurement times
    (`utils/interpolation.py`, `sample_stations`: bilinear on the plane of each component; $B_x$, $B_y$ half a cell
    above the surface, $B_z$ on it).
 3. **Boundary data** on the top face (`utils/interpolation.py`): Shepard weights with gradient correction
@@ -52,9 +59,9 @@ driven by the exact data of a larger run, reproduces it with error 0).
 
 ## Results
 
-`results/`: `E_reference.npy`, `B_reference.npy`, `E_reconstructed.npy` and `B_reconstructed.npy` (shape (times, 3, grid) at the 10 measurement
-times; the reconstruction on its 80 x 80 x 18 grid), `stations.npz` (stations, data and simulated $\mathbf B$ at the
-stations, reference amplitudes), `log_reference.txt`, `log_reconstruction.txt`, `figures/`, `paraview/`.
+`results/reference/` and `results/reconstruction/`: `E_<step>.npy` and `B_<step>.npy` (shape (3, grid)) at the 10 measurement
+times (the reconstruction on its 80 x 80 x 18 grid) and the log. `results/`: `stations.npz` (stations, data and simulated $\mathbf B$ at the
+stations, reference amplitudes), `figures/`, `paraview/`.
 
 `figures/`: `surface_maps.pdf`, `differences_in_time.pdf`, `stations_magnetic_field.pdf` (data and reconstruction, one row
 per station, one column per component), `stations_magnetic_field_error.pdf` (reconstruction $-$ data).

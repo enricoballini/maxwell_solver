@@ -23,6 +23,7 @@ class Simulation:
     ]
     source_current: Callable[[np.ndarray, float], np.ndarray] | None
     source_node_positions: np.ndarray | None
+    source_first_node: tuple[int, int, int]
     add_sources_hook: Callable[[Any, int], None] | None
     step_idx: int = (
         0  # the simulation is at t_n, n = step_idx; advance_n_timestep changes it
@@ -48,6 +49,7 @@ def create_simulation(
     pml_sigma_max_factor: float,
     #
     source_current: Callable[[np.ndarray, float], np.ndarray] | None = None,
+    source_box_indices: list[int] | None = None,
     add_sources_hook: Callable[[Any, int], None] | None = None,
 ) -> Simulation:
     """Simulation at step 0: E^0 = 0, H^{1/2} after the first update of H.
@@ -61,8 +63,11 @@ def create_simulation(
     (m, from the grid node (0, 0, 0)) is an array (3, ...) with x, y, z along its first axis;
     J is an array (3, ...), its components along x, y, z at those points. It is evaluated at
     all the nodes of each component at time (n + 1/2) time_step: J^{n+1/2}.
+    source_box_indices = [i0, i1, j0, j1, k0, k1], first and last node along x, y, z: source_current
+    is evaluated only at these nodes and is zero elsewhere, much faster for a source on few nodes.
+    None: the whole grid.
     add_sources_hook(simulation.gpu_solver_pointer, n) adds J^{n+1/2} by itself, with fdtd.add_current_density;
-    it is faster than source_current when the source lives on few nodes (see utils/sources.py).
+    see utils/sources.py.
 
     Grid: utils.grid.Grid, with the cell size, the nodes along each axis and the boundary
     condition of each face, "pml" (adds grid.pml_layer_count node layers) or "pmc" (one layer).
@@ -103,6 +108,10 @@ def create_simulation(
     ):
         fdtd.set_conductivity(gpu_solver_pointer, axis, axis_conductivity)
         fdtd.set_relative_permittivity(gpu_solver_pointer, axis, axis_relative_permittivity)
+    if source_box_indices is None:
+        source_box_indices = [
+            index for node_count in grid.shape for index in (0, node_count - 1)
+        ]
     fdtd.prepare_time_stepping(gpu_solver_pointer)
     fdtd.update_magnetic_field(gpu_solver_pointer)  # H^{1/2}
     update_bc_magnetic_field(gpu_solver_pointer, boundary_condition_data_per_face, 0)
@@ -113,8 +122,11 @@ def create_simulation(
         boundary_condition_data_per_face=boundary_condition_data_per_face,
         source_current=source_current,
         source_node_positions=(
-            None if source_current is None else create_source_node_positions(grid)
+            None
+            if source_current is None
+            else create_source_node_positions(grid.cell_size, source_box_indices)
         ),
+        source_first_node=tuple(source_box_indices[::2]),
         add_sources_hook=add_sources_hook,
     )
 
@@ -153,17 +165,20 @@ def delete_simulation(simulation: Simulation):
     fdtd.delete_simulation(simulation.gpu_solver_pointer)
 
 
-def create_source_node_positions(grid: Grid) -> np.ndarray:
-    """Positions (m) of the nodes of J_x, J_y, J_z: array (component, axis, i, j, k).
+def create_source_node_positions(cell_size: float, box_indices: list[int]) -> np.ndarray:
+    """Positions (m) of the nodes of J_x, J_y, J_z in the box: array (component, axis, i, j, k).
 
     J_x lives half a cell from the node along x, J_y along y, J_z along z.
     """
-    node_indices = [np.arange(node_count) for node_count in grid.shape]
+    node_indices = [
+        np.arange(first_index, last_index + 1)
+        for first_index, last_index in zip(box_indices[::2], box_indices[1::2])
+    ]
     return np.array(
         [
             np.meshgrid(
                 *[
-                    grid.cell_size * (indices + shift)
+                    cell_size * (indices + shift)
                     for indices, shift in zip(node_indices, component_shifts)
                 ],
                 indexing="ij",
@@ -180,7 +195,10 @@ def add_source_current(simulation: Simulation, step: int):
         current_density = simulation.source_current(position, time)[component]
         if current_density.any():
             fdtd.add_current_density(
-                simulation.gpu_solver_pointer, "xyz"[component], (0, 0, 0), current_density
+                simulation.gpu_solver_pointer,
+                "xyz"[component],
+                simulation.source_first_node,
+                current_density,
             )
 
 

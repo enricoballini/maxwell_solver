@@ -92,7 +92,7 @@ for name, unit in [("E", "V/km"), ("B", "nT")]:
 
 displays["line_current"].LineWidth = 3
 displays["line_current"].SetScalarBarVisibility(view, True)
-current_range = [0.0, float(np.load(os.path.join(case_folder, "results", "source.npz"))["g"].max())]
+current_range = [0.0, paraview_scene.value_range_over_time(sources["line_current"], "current")[1]]
 paraview_scene.set_color_scale(view, "current", "current (A)", current_range, log_scale=False, bin_count=None)
 GetColorTransferFunction("pml").ApplyPreset("Viridis", True)
 

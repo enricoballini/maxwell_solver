@@ -39,9 +39,9 @@ Cost on the laptop GPU, about 1 ms per step (1.3 million nodes): 1 min = 3.1e6 s
 
 ## Results
 
-`results/stations.npz`: station codes and positions, data at the stations (`data_times`, `data_field`), simulated
-$\mathbf B$ at the stations at every `downsample_interval` (`sample_times`, `simulated_field`; $B_x$, $B_y$ half a
-cell above the surface, $B_z$ on it, bilinear in space), $E_x$, $E_y$ on the surface at the same times.
+`results/`: $\mathbf E$ and $\mathbf B$ on the whole grid at every `downsample_interval`, `E_<step>.npy` and `B_<step>.npy`
+(about 2 GB for the default). `postprocess.py` samples $\mathbf B$ at the stations ($B_x$, $B_y$ half a cell above the
+surface, $B_z$ on it, bilinear in space) and compares it with the data.
 `postprocess.py`: `results/figures/stations_magnetic_field.pdf` (data and simulation) and
 `stations_magnetic_field_error.pdf` (simulation $-$ data), one row per station, one column per component.
 $B_x$, $B_y$ are the boundary data, so their error is the interpolation error; $B_z$ is the check of the notes (Step 5).
