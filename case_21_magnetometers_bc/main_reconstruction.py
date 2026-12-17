@@ -18,6 +18,8 @@ gradient_correction_factor = 1  # nu
 ramp_start_time = (
     0.0  # s, quiet start: B = 0 until here, linear ramp to the first measurement
 )
+storing_count = 10  # times at which E and B of this run are stored
+storing_interval = main_reference.step_count // storing_count  # steps
 
 
 if __name__ == "__main__":
@@ -82,8 +84,8 @@ if __name__ == "__main__":
 
     print("boundary condition run: B_x, B_y from the stations", flush=True)
     reconstructed_electric_fields, reconstructed_magnetic_fields = (
-        main_reference.simulate_with_sources(
-            functools.partial(
+        main_reference.simulate(
+            run_simulation=functools.partial(
                 main_reference.run_simulation,
                 grid_shape=ground_grid.shape,
                 domain_lengths=(
@@ -106,7 +108,11 @@ if __name__ == "__main__":
                     )
                 },
             ),
-            time_stepping.do_nothing_hook,
+            add_sources_hook=time_stepping.do_nothing_hook,
+            step_count=main_reference.step_count,
+            progress_interval=main_reference.progress_interval,
+            storing_interval=storing_interval,
+            vacuum_permeability=main_reference.vacuum_permeability,
         )
     )
     np.save("results/E_reconstructed.npy", reconstructed_electric_fields)

@@ -194,11 +194,11 @@ def simulate(
     add_sources_hook,
     step_count,
     progress_interval,
-    measurement_interval,
+    storing_interval,
     vacuum_permeability,
 ):
     """One simulation, printing the progress every progress_interval steps. Returns E
-    and B at the measurement times, both of shape (times, 3, *grid_shape).
+    and B stored every storing_interval steps, both of shape (times, 3, *grid_shape).
     """
     electric_fields, magnetic_fields = [], []
 
@@ -208,7 +208,7 @@ def simulate(
 
     keep_previous_magnetic_field_hook, after_magnetic_update_hook = (
         time_stepping.make_sampling_hooks(
-            measurement_interval, vacuum_permeability, store_sample
+            storing_interval, vacuum_permeability, store_sample
         )
     )
     report_progress_hook = time_stepping.make_progress_and_snapshot_hook(
@@ -255,13 +255,6 @@ run_simulation = functools.partial(
     pml_sigma_max_factor=pml_sigma_max_factor,
     relative_permittivity=(relative_permittivity,) * 3,
 )
-simulate_with_sources = functools.partial(
-    simulate,
-    step_count=step_count,
-    progress_interval=progress_interval,
-    measurement_interval=measurement_interval,
-    vacuum_permeability=vacuum_permeability,
-)
 
 
 if __name__ == "__main__":
@@ -291,8 +284,8 @@ if __name__ == "__main__":
 
     print("reference run: sheet current, ground below", flush=True)
 
-    reference_electric_fields, reference_magnetic_fields = simulate_with_sources(
-        functools.partial(
+    reference_electric_fields, reference_magnetic_fields = simulate(
+        run_simulation=functools.partial(
             run_simulation,
             grid_shape=domain_reference.reference_grid.shape,
             domain_lengths=(
@@ -306,13 +299,17 @@ if __name__ == "__main__":
             face_types=domain_reference.reference_grid.face_types,
             face_data={},
         ),
-        make_sheet_current_hook(
+        add_sources_hook=make_sheet_current_hook(
             shape_currents,
             reference_current
             * create_polynomial_pulse(source_times, duration)[:, None]
             * np.ones(shape_count),
             current_sheet_z_index,
         ),
+        step_count=step_count,
+        progress_interval=progress_interval,
+        storing_interval=measurement_interval,
+        vacuum_permeability=vacuum_permeability,
     )
     np.save("results/E_reference.npy", reference_electric_fields)
     np.save("results/B_reference.npy", reference_magnetic_fields)

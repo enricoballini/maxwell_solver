@@ -43,6 +43,7 @@ def ground_values(fields, ground_surface_z_index, field_name, grid):
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    assert main_reconstruction.storing_interval == main_reference.measurement_interval
 
     reference_grid = domain_reference.reference_grid
     ground_grid = domain_reconstruction.ground_grid
