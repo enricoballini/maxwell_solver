@@ -1,3 +1,4 @@
+# ruff: noqa: I001
 import os
 
 import matplotlib.pyplot as plt
@@ -5,6 +6,7 @@ import numpy as np
 from matplotlib.colors import BoundaryNorm
 
 import main
+from utils import station_figures
 
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
 
@@ -16,8 +18,8 @@ os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs("results/figures", exist_ok=True)
 reference = np.load("results/reference.npz")
 reconstructed = np.load("results/reconstructed.npz")
-inversion = np.load("results/inversion.npz")
-measurement_times = inversion["measurement_steps"] * main.time_step
+stations = np.load("results/stations.npz")
+measurement_times = stations["data_times"]
 surface_index = (
     main.pml_size
     + main.create_ground_conductivity(
@@ -33,9 +35,6 @@ surface_index = (
 physical = (
     slice(main.pml_size, main.pml_size + main.domain_shape[0]),
     slice(main.pml_size, main.pml_size + main.domain_shape[1]),
-)
-physical_domain = (
-    (...,) + physical + (slice(main.pml_size, main.pml_size + main.domain_shape[2]),)
 )
 cell_km = main.cell_size / 1e3
 
@@ -64,8 +63,8 @@ def show_map(axes, values, value_range, title, colorbar_label):
         norm=BoundaryNorm(edges, 256),
     )
     axes.plot(
-        (inversion["station_nodes"][:, 0] - main.pml_size + 0.5) * cell_km,
-        (inversion["station_nodes"][:, 1] - main.pml_size + 0.5) * cell_km,
+        (stations["station_positions"][:, 0] - main.pml_size * main.cell_size) / 1e3,
+        (stations["station_positions"][:, 1] - main.pml_size * main.cell_size) / 1e3,
         "w.",
         markersize=6,
     )
@@ -110,35 +109,44 @@ figure.suptitle(f"Surface, $t = {measurement_times[peak_index]:.2f}$ s")
 figure.tight_layout()
 figure.savefig("results/figures/surface_maps.pdf")
 
-# differences over time, divided by the largest reference norm
+# differences over time in the ground, divided by the largest reference norm
 figure, axes = plt.subplots(figsize=(4.5, 3))
-for region_label, line_style in [("physical domain", "-"), ("ground", "--")]:
-    for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
-        if region_label == "ground":
-            reconstructed_values, reference_values = (
-                main.ground_values(
-                    fields[name], surface_index, name, main.pml_size, main.domain_shape
-                )
-                for fields in (reconstructed, reference)
-            )
-        else:
-            reconstructed_values, reference_values = (
-                fields[name][physical_domain] for fields in (reconstructed, reference)
-            )
-        errors = (
-            main.norms_per_time(reconstructed_values - reference_values)
-            / main.norms_per_time(reference_values).max()
+for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
+    reconstructed_values, reference_values = (
+        main.ground_values(
+            fields[name], surface_index, name, main.pml_size, main.domain_shape
         )
-        axes.semilogy(
-            measurement_times,
-            errors,
-            line_style,
-            color=color,
-            label=f"${name}$, {region_label}",
-        )
+        for fields in (reconstructed, reference)
+    )
+    axes.semilogy(
+        measurement_times,
+        main.norms_per_time(reconstructed_values - reference_values)
+        / main.norms_per_time(reference_values).max(),
+        color=color,
+        label=f"${name}$, ground",
+    )
 axes.set_xlabel(r"$t$ (s)")
 axes.set_ylabel("difference from the reference")
 axes.legend()
 figure.tight_layout()
 figure.savefig("results/figures/differences_in_time.pdf")
+
+# B at the stations: the data and the reconstruction, and their difference
+station_codes = [
+    f"cell ({station_i - main.pml_size}, {station_j - main.pml_size})"
+    for station_i, station_j in stations["station_nodes"]
+]
+for file_name, plot_difference in [
+    ("stations_magnetic_field.pdf", False),
+    ("stations_magnetic_field_error.pdf", True),
+]:
+    station_figures.plot_stations(
+        measurement_times,
+        nanotesla_per_tesla * stations["data_field"],
+        nanotesla_per_tesla * stations["simulated_field"],
+        station_codes,
+        plot_difference,
+        measurement_times[0],
+        r"$t$ (s)",
+    ).savefig(f"results/figures/{file_name}")
 print("figures in results/figures/")

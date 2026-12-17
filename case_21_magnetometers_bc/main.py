@@ -6,16 +6,18 @@ import sys
 import time
 
 import numpy as np
-from scipy.interpolate import BSpline, CubicSpline
+from scipy.interpolate import BSpline
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping
-from utils import preprocess
+from utils import interpolation, preprocess
 
 # problem setup and data: ---------------------------------------------------
-# Theory: notes-umea/03_physics.tex, "Second approach: direct data reconstruction". README.md.
-# Reference current, stations and measurement times are those of case_20.
+# Theory: notes-umea/03_physics.tex, "B data", "Implemented approach: synthetic data before t0". README.md.
+# The method of case_22 with synthetic magnetometers: a reference run with a current sheet gives the data at
+# the stations; the ground alone, with the data on its top face (PMC) and PML on the other five faces,
+# reconstructs the fields. Reference current, stations and measurement times are those of case_20.
 
 speed_of_light = 299792458  # m/s
 vacuum_permeability = 4 * math.pi * 1e-7  # H/m
@@ -24,14 +26,27 @@ relative_permittivity = 1
 
 # grid: window of the ground model and of the domain, centred on the projection center
 cell_size = 10_000  # m
-domain_x_length = 600_000  # m, between the PML layers
+domain_x_length = 600_000  # m, between the boundary layers
 domain_y_length = 600_000  # m
-domain_z_length = 300_000  # m
+domain_z_length = 300_000  # m, reference run: the ground and the air above it
+ground_domain_z_length = (
+    70_000  # m, reconstruction: the six ground layers and the surface plane
+)
 time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
 step_count = 150_000  # half of the time window of case_3
 
-# PML
-pml_size = 10  # cells on every side
+# boundary conditions: PML on every face of the reference run; the reconstruction has the data
+# on its top face z = 0
+reference_face_types = {face: "pml" for face in fdtd.face_names}
+ground_face_types = {
+    "x_low": "pml",
+    "x_high": "pml",
+    "y_low": "pml",
+    "y_high": "pml",
+    "z_low": "pml",
+    "z_high": "pmc",
+}
+pml_size = 10  # cells on every PML face
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
@@ -40,8 +55,19 @@ pml_sigma_max_factor = 0.8
 domain_shape = tuple(
     round(length / cell_size)
     for length in (domain_x_length, domain_y_length, domain_z_length)
+)  # reference run
+reference_layer_counts = preprocess.count_boundary_layers(
+    reference_face_types, pml_size
 )
-grid_shape = tuple(cell_count + 2 * pml_size for cell_count in domain_shape)
+grid_shape = preprocess.compute_grid_shape(domain_shape, reference_face_types, pml_size)
+ground_domain_shape = (
+    *domain_shape[:2],
+    round(ground_domain_z_length / cell_size),
+)
+ground_layer_counts = preprocess.count_boundary_layers(ground_face_types, pml_size)
+ground_grid_shape = preprocess.compute_grid_shape(
+    ground_domain_shape, ground_face_types, pml_size
+)
 
 # reference current: a sheet at the height z0
 sheet_height = 100_000  # m above the ground, z0
@@ -49,9 +75,14 @@ spline_count_x = 3  # cubic B-splines, zero on the outer faces of the grid
 spline_count_y = 3
 reference_current = 100e3  # A, stream function amplitude of every reference spline
 
-# stations: random cells on the ground, B_x, B_y, B_z on three faces of each cell
-station_count = 3  # n_stations
+# stations: random cells of the ground, the magnetometer at the centre of the cell
+station_count = 5  # n_stations
 station_seed = 0
+interpolation_exponent = 4  # p
+gradient_correction_factor = 1  # nu
+ramp_start_time = (
+    0.0  # s, quiet start: B = 0 until here, linear ramp to the first measurement
+)
 
 # measurement times: equally spaced, the last one at the end of the time window
 measurement_count = 10  # n_times
@@ -117,11 +148,13 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity, domain_shape, air_conductivity, pml_size):
+def create_conductivity(
+    ground_conductivity, domain_shape, air_conductivity, layer_counts
+):
     """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
 
-    Shape (3, nodes along x, nodes along y, nodes along z). The x and y edges on the
-    surface plane get the mean of the top layer and the air. The PML repeats the values on
+    Shape (3, nodes along x, nodes along y, nodes along z). The x and y edges on the surface
+    plane get the mean of the top layer and the air. The boundary layers repeat the values on
     the boundary of the physical domain, orthogonal to the boundary.
     """
     ground_layer_count = ground_conductivity.shape[2]
@@ -133,7 +166,7 @@ def create_conductivity(ground_conductivity, domain_shape, air_conductivity, pml
     surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
     x_edges[:, :, ground_layer_count] = surface_conductivity
     y_edges[:, :, ground_layer_count] = surface_conductivity
-    padding = [(0, 0)] + [(pml_size, pml_size)] * 3
+    padding = [(0, 0)] + [layer_counts[axis] for axis in "xyz"]
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
@@ -253,98 +286,6 @@ def choose_station_nodes(station_count, station_seed, domain_shape, pml_size):
     return np.column_stack(np.unravel_index(cell_numbers, domain_shape[:2])) + pml_size
 
 
-def sample_stations(magnetic_fields, station_nodes, surface_index):
-    """R_u: B_x, B_y, B_z (T) on the three faces of every station cell on the ground.
-
-    magnetic_fields: (times, 3, *grid_shape). B_z is on the ground, B_x and B_y are half
-    a cell above it. Returns shape (times, stations, 3).
-    """
-    station_i, station_j = station_nodes.T
-    return np.swapaxes(
-        magnetic_fields[:, :, station_i, station_j, surface_index], 1, 2
-    ).astype(float)
-
-
-def make_tangential_field_hook(tangential_field_at, surface_index, cell_size):
-    """Hook add_sources: the boundary condition B_x = Bbar_x, B_y = Bbar_y on the plane
-    k_g + 1/2 (array index surface_index of Hx, Hy).
-
-    tangential_field_at(step) gives (Hbar_x, Hbar_y) at t_{n+1/2}, each of shape (nodes
-    along x, along y). The update of E_x, E_y on k_g has used the simulated H_x, H_y of that
-    plane; the current J_x = (Hbar_y - H_y) / cell_size, J_y = -(Hbar_x - H_x) / cell_size
-    on the surface edges replaces them with the data, since add_current_density subtracts
-    J times the same coefficient as the curl of H. Nothing else in the ground uses the plane.
-    """
-
-    def add_sources(simulation, step):
-        data_x, data_y = tangential_field_at(step)
-        simulated_x, simulated_y = (
-            fdtd.read_field(simulation, name)[:, :, surface_index]
-            for name in ("Hx", "Hy")
-        )
-        for axis, current in [
-            ("x", (data_y - simulated_y) / cell_size),
-            ("y", -(data_x - simulated_x) / cell_size),
-        ]:
-            fdtd.add_current_density(
-                simulation, axis, (0, 0, surface_index), current[:, :, None]
-            )
-
-    return add_sources
-
-
-def face_positions(component, node_indices_x, node_indices_y, cell_size):
-    """Positions (m) of the B faces of the plane, as (..., 2): B_x at (i, j + 1/2),
-    B_y at (i + 1/2, j), B_z at (i + 1/2, j + 1/2)."""
-    offset_x, offset_y = {"x": (0, 0.5), "y": (0.5, 0), "z": (0.5, 0.5)}[component]
-    return cell_size * np.stack(
-        [node_indices_x + offset_x, node_indices_y + offset_y], axis=-1
-    )
-
-
-def thin_plate_spline_weights(station_positions, target_positions):
-    """Weights w_s(x) of the thin-plate spline: f(targets) = weights @ f(stations).
-
-    f(x) = sum_s a_s phi(|x - x_s|) + b_0 + b_1 x + b_2 y, phi(r) = r^2 ln r, with
-    f(x_s) = f_s and sum_s a_s (1, x_s, y_s) = 0 (notes, "From the stations to S_g").
-    Positions as (count, 2), in any unit.
-    """
-
-    def phi(first_positions, second_positions):
-        distances = np.linalg.norm(
-            first_positions[:, None, :] - second_positions[None, :, :], axis=-1
-        )
-        return np.where(
-            distances > 0, distances**2 * np.log(np.maximum(distances, 1e-300)), 0
-        )
-
-    def affine_basis(positions):
-        return np.column_stack([np.ones(len(positions)), positions])
-
-    station_count = len(station_positions)
-    system = np.zeros((station_count + 3, station_count + 3))
-    system[:station_count, :station_count] = phi(station_positions, station_positions)
-    system[:station_count, station_count:] = affine_basis(station_positions)
-    system[station_count:, :station_count] = affine_basis(station_positions).T
-    coefficients_per_value = np.linalg.solve(
-        system, np.vstack([np.eye(station_count), np.zeros((3, station_count))])
-    )  # (a, b) for the values f_s = delta_{s s'}, column s'
-    target_matrix = np.hstack(
-        [phi(target_positions, station_positions), affine_basis(target_positions)]
-    )
-    return target_matrix @ coefficients_per_value
-
-
-def solver_plane_mask(component, grid_shape):
-    """1 on the faces of the plane whose H the solver updates, 0 on the outer rows where
-    it stays 0 (normal H on the outer faces and faces outside the grid)."""
-    node_count_x, node_count_y = grid_shape[:2]
-    i, j = np.indices((node_count_x, node_count_y))
-    if component == "x":
-        return (i > 0) & (i < node_count_x - 1) & (j < node_count_y - 1)
-    return (j > 0) & (j < node_count_y - 1) & (i < node_count_x - 1)
-
-
 def relative_difference(values, reference_values):
     return np.linalg.norm(values - reference_values) / np.linalg.norm(reference_values)
 
@@ -389,7 +330,8 @@ if __name__ == "__main__":
         projection_scale_factor,
         earth_radius,
     )
-    surface_index = pml_size + ground_conductivity.shape[2]  # k_g
+    surface_index = reference_layer_counts["z"][0] + ground_conductivity.shape[2]  # k_g
+    assert surface_index == ground_grid_shape[2] - 2  # the wall of the top face
     sheet_node = surface_index + round(sheet_height / cell_size)
     shape_currents = create_shape_currents(
         spline_count_x, spline_count_y, grid_shape, cell_size
@@ -398,6 +340,7 @@ if __name__ == "__main__":
     station_nodes = choose_station_nodes(
         station_count, station_seed, domain_shape, pml_size
     )
+    station_positions = cell_size * (station_nodes + 0.5)  # m from the node (0, 0)
     run_simulation = functools.partial(
         time_stepping.run_simulation,
         cell_size=cell_size,
@@ -405,8 +348,6 @@ if __name__ == "__main__":
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=grid_shape,
-        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
         pml_layer_count=pml_size,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
@@ -414,16 +355,10 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        conductivity=create_conductivity(
-            ground_conductivity, domain_shape, air_conductivity, pml_size
-        ),
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types={face: "pml" for face in fdtd.face_names},
-        face_data={},
     )
     simulate_with_sources = functools.partial(
         simulate,
-        run_simulation,
         step_count=step_count,
         progress_interval=progress_interval,
         measurement_interval=measurement_interval,
@@ -435,66 +370,83 @@ if __name__ == "__main__":
     measurement_times = measurement_steps * time_step  # s
     duration = step_count * time_step  # s
 
-    # 1. reference solution and measurements, as in case_20
+    # 1. reference solution, as in case_20: the sheet current, the ground and the air above it
     print("\n1/2 reference run: sheet current, ground below", flush=True)
     reference_electric_fields, reference_magnetic_fields = simulate_with_sources(
+        functools.partial(
+            run_simulation,
+            grid_shape=grid_shape,
+            domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
+            conductivity=create_conductivity(
+                ground_conductivity,
+                domain_shape,
+                air_conductivity,
+                reference_layer_counts,
+            ),
+            face_types=reference_face_types,
+            face_data={},
+        ),
         make_sheet_current_hook(
             shape_currents,
             reference_current
             * create_polynomial_pulse(source_times, duration)[:, None]
             * np.ones(shape_count),
             sheet_node,
-        )
+        ),
     )
     np.savez(
         "results/reference.npz",
         E=reference_electric_fields,
         B=reference_magnetic_fields,
     )
-    data = sample_stations(reference_magnetic_fields, station_nodes, surface_index)
     print(f"reference run done, {time.time() - tic:.0f} s", flush=True)
 
-    # 2. boundary data on the plane k_g + 1/2: cubic spline in time through the data and
-    # the quiet start B = 0 at t = 0, thin-plate spline in space
-    station_i, station_j = station_nodes.T
-    data_times = np.concatenate([[0], measurement_times])
-    station_spline_in_time = {
-        name: CubicSpline(
-            data_times,
-            np.vstack([np.zeros(station_count), data[:, :, component]]),
-            axis=0,
-        )(source_times)
-        for component, name in enumerate(("Hx", "Hy"))
-    }  # T at t_{n+1/2}, shape (steps, stations)
-    plane_i, plane_j = np.indices(grid_shape[:2])
-    plane_weights = {
-        name: (
-            solver_plane_mask(component, grid_shape).reshape(-1, 1)
-            * thin_plate_spline_weights(
-                face_positions(component, station_i, station_j, cell_size) / 1e3,
-                face_positions(component, plane_i, plane_j, cell_size).reshape(-1, 2)
-                / 1e3,
+    # 2. synthetic magnetometers: B of the reference at the stations at the measurement times,
+    # and the boundary data on the plane of the top face, from t = 0 (B = 0) to the data
+    data = np.array(
+        [
+            interpolation.sample_stations(
+                magnetic_field, station_positions, surface_index, cell_size
             )
-        )
-        for name, component in (("Hx", "x"), ("Hy", "y"))
-    }  # shape (faces of the plane, stations)
+            for magnetic_field in reference_magnetic_fields
+        ]
+    ).astype(float)  # T, shape (times, stations, 3)
+    boundary_fields = interpolation.create_boundary_fields(
+        data,
+        station_positions,
+        ground_grid_shape[:2],
+        cell_size,
+        interpolation_exponent,
+        gradient_correction_factor,
+        vacuum_permeability,
+    )
 
-    def station_tangential_field_at(step):
-        return tuple(
-            (plane_weights[name] @ station_spline_in_time[name][step]).reshape(
-                grid_shape[:2]
-            )
-            / vacuum_permeability
-            for name in ("Hx", "Hy")
-        )
-
-    # 3. ground with the boundary condition, no ionospheric current
+    # 3. the ground alone with the data on its top face, no ionospheric current
     print("\n2/2 boundary condition run: B_x, B_y from the stations", flush=True)
     reconstructed_electric_fields, reconstructed_magnetic_fields = (
         simulate_with_sources(
-            make_tangential_field_hook(
-                station_tangential_field_at, surface_index, cell_size
-            )
+            functools.partial(
+                run_simulation,
+                grid_shape=ground_grid_shape,
+                domain_lengths=(
+                    domain_x_length,
+                    domain_y_length,
+                    ground_domain_z_length,
+                ),
+                conductivity=create_conductivity(
+                    ground_conductivity,
+                    ground_domain_shape,
+                    air_conductivity,
+                    ground_layer_counts,
+                ),
+                face_types=ground_face_types,
+                face_data={
+                    "z_high": interpolation.make_boundary_data(
+                        measurement_times, boundary_fields, ramp_start_time, time_step
+                    )
+                },
+            ),
+            time_stepping.do_nothing,
         )
     )
     np.savez(
@@ -502,58 +454,52 @@ if __name__ == "__main__":
         E=reconstructed_electric_fields,
         B=reconstructed_magnetic_fields,
     )
-    reference_amplitudes = (
-        reference_current
-        * create_polynomial_pulse(measurement_times, duration)[:, None]
-        * np.ones(shape_count)
-    )
+    reconstructed_data = np.array(
+        [
+            interpolation.sample_stations(
+                magnetic_field, station_positions, surface_index, cell_size
+            )
+            for magnetic_field in reconstructed_magnetic_fields
+        ]
+    ).astype(float)
     np.savez(
-        "results/inversion.npz",
+        "results/stations.npz",
         station_nodes=station_nodes,
+        station_positions=station_positions,
         measurement_steps=measurement_steps,
-        data=data,
-        reference_amplitudes=reference_amplitudes,
+        data_times=measurement_times,
+        data_field=data,
+        sample_times=measurement_times,
+        simulated_field=reconstructed_data,
+        ramp_start_time=ramp_start_time,
+        reference_amplitudes=reference_current
+        * create_polynomial_pulse(measurement_times, duration)[:, None]
+        * np.ones(shape_count),
     )
     print(f"boundary condition run done, {time.time() - tic:.0f} s", flush=True)
 
-    physical_domain = (...,) + tuple(
-        slice(pml_size, pml_size + cell_count) for cell_count in domain_shape
-    )
     print(f"\nstation cells (i, j): {station_nodes.tolist()}")
-    reconstructed_data = sample_stations(
-        reconstructed_magnetic_fields, station_nodes, surface_index
-    )
     print(
         "reconstruction against the data at the stations, B_z: "
         f"{relative_difference(reconstructed_data[:, :, 2], data[:, :, 2]):.1e}"
     )
     print(
-        "\ndifference reconstruction - reference, divided by the largest reference norm\n"
-        "           physical domain   ground (z <= 0)\n"
-        "  time (s)        E        B        E        B"
+        "\ndifference reconstruction - reference in the ground (z <= 0), divided by the largest "
+        "reference norm\n  time (s)        E        B"
     )
     differences = []
-    for region in ("physical domain", "ground"):
-        for field_name, reconstructed_fields, reference_fields in [
-            ("E", reconstructed_electric_fields, reference_electric_fields),
-            ("B", reconstructed_magnetic_fields, reference_magnetic_fields),
-        ]:
-            if region == "ground":
-                reconstructed_values, reference_values = (
-                    ground_values(
-                        fields, surface_index, field_name, pml_size, domain_shape
-                    )
-                    for fields in (reconstructed_fields, reference_fields)
-                )
-            else:
-                reconstructed_values, reference_values = (
-                    fields[physical_domain]
-                    for fields in (reconstructed_fields, reference_fields)
-                )
-            differences.append(
-                norms_per_time(reconstructed_values - reference_values)
-                / norms_per_time(reference_values).max()
-            )
+    for field_name, reconstructed_fields, reference_fields in [
+        ("E", reconstructed_electric_fields, reference_electric_fields),
+        ("B", reconstructed_magnetic_fields, reference_magnetic_fields),
+    ]:
+        reconstructed_values, reference_values = (
+            ground_values(fields, surface_index, field_name, pml_size, domain_shape)
+            for fields in (reconstructed_fields, reference_fields)
+        )
+        differences.append(
+            norms_per_time(reconstructed_values - reference_values)
+            / norms_per_time(reference_values).max()
+        )
     for measurement_time, *time_differences in zip(measurement_times, *differences):
         print(
             f"{measurement_time:10.3f}  "

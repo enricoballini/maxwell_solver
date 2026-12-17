@@ -3,10 +3,12 @@
 Notes: 03_physics.tex, "B data", "From the stations to S_g" and "From the times t_l to [t_0, T]".
 Space: the interpolation of Araujo2025, Sec. 4.2 (Shepard weights with a gradient correction), one
 scalar at a time. Time: piecewise linear on the data times, and a linear ramp from zero before the
-first data time.
+first data time. The functions at the end bring the data to the top face of a simulation (the H_x,
+H_y planes) and read a simulated B at the stations.
 """
 
 import numpy as np
+from scipy.ndimage import map_coordinates
 
 
 def compute_shepard_weights(target_positions, station_positions, exponent):
@@ -115,3 +117,74 @@ def interpolate_in_time(data_times, data_fields, time, ramp_start_time):
     return (1 - next_weight) * data_fields[next_index - 1] + next_weight * data_fields[
         next_index
     ]
+
+
+def compute_plane_positions(component, node_shape, cell_size):
+    """Positions (m, from the node (0, 0)) of the H_x or H_y values on a plane of nodes, shape
+    (nodes along x * nodes along y, 2): H_x at (i, j + 1/2), H_y at (i + 1/2, j)."""
+    offsets = {"x": (0, 0.5), "y": (0.5, 0)}[component]
+    node_i, node_j = np.indices(node_shape)
+    return cell_size * np.stack(
+        [node_i + offsets[0], node_j + offsets[1]], axis=-1
+    ).reshape(-1, 2)
+
+
+def create_boundary_fields(
+    station_field,
+    station_positions,
+    node_shape,
+    cell_size,
+    exponent,
+    correction_factor,
+    vacuum_permeability,
+):
+    """H_x and H_y (A/m) on the plane of the top face at every data time, interpolated in space
+    from the stations, shape (times, 2, nodes along x, nodes along y).
+
+    station_field: B (T) at the stations, shape (times, stations, 3); positions in m.
+    """
+    meters_per_kilometer = 1e3
+    boundary_fields = np.empty((len(station_field), 2, *node_shape))
+    for component_index, component in enumerate("xy"):
+        boundary_fields[:, component_index] = interpolate_in_space(
+            compute_plane_positions(component, node_shape, cell_size)
+            / meters_per_kilometer,
+            station_positions / meters_per_kilometer,
+            station_field[:, :, component_index],
+            exponent,
+            correction_factor,
+        ).reshape(-1, *node_shape)
+    return boundary_fields / vacuum_permeability
+
+
+def make_boundary_data(data_times, boundary_fields, ramp_start_time, time_step):
+    """face_data function of the top face: H_x, H_y (A/m) at t_{n+1/2} = (n + 1/2) time_step,
+    from the data at data_times (s) and the ramp from ramp_start_time (s)."""
+
+    def boundary_data(step):
+        field = interpolate_in_time(
+            data_times, boundary_fields, (step + 0.5) * time_step, ramp_start_time
+        )
+        return field[0], field[1]
+
+    return boundary_data
+
+
+def sample_stations(magnetic_field, station_positions, surface_index, cell_size):
+    """B_x, B_y, B_z (T) of a simulated magnetic field (3, nodes) at the stations, shape
+    (stations, 3): bilinear interpolation on the plane of each component. B_x, B_y are half a
+    cell above the surface plane surface_index, B_z on it."""
+    station_i, station_j = station_positions.T / cell_size
+    plane_offsets = {0: (0, 0.5), 1: (0.5, 0), 2: (0.5, 0.5)}
+    return np.stack(
+        [
+            map_coordinates(
+                magnetic_field[component, :, :, surface_index],
+                [station_i - offset_i, station_j - offset_j],
+                order=1,
+                mode="nearest",
+            )
+            for component, (offset_i, offset_j) in plane_offsets.items()
+        ],
+        axis=1,
+    )

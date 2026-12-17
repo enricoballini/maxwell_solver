@@ -33,7 +33,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # Tab "Reference fields": E and B of the reference run (outline of the volume, white arrows giving the direction, horizontal slice on the first node plane with z >= 0:
 # E at z = 0, B at z = 5 km, log scale; the range of the scale is the 1st to the 99th percentile in the physical domain, the PML is above it), the reference sheet current (arrows on z = z0, length and colour |K|), the stations (white crosses),
 # the center of the map projection, parallels and meridians. Loaded but hidden: the fields of the reconstruction and their difference from the reference, the boundary data, the grids.
-# Tab "Boundary data": B_x, B_y on the plane k_g + 1/2 (z = 5 km) seen from above, the reference (left) and the thin-plate spline of the station values (right), the boundary data of the
+# Tab "Boundary data": B_x, B_y on the plane k_g + 1/2 (z = 5 km) seen from above, the reference (left) and the interpolation of the station values (right), the boundary data of the
 # reconstruction; each with its own linear colour scale and arrow length, white arrows along B, stations as white crosses.
 # Tabs "Comparison E" (|E| at z = -10 km) and "Comparison B" (|B| at z = -5 km), one cell below the surface, in the ground: the physical domain seen from above, reference (left),
 # reconstructed (middle), the difference of the two (right). Each with its own linear colour scale.
@@ -292,7 +292,7 @@ for cell, name in enumerate(boundary_names, start=1):
     look_from_above(boundary_view, domain_bounds, scalar_bar_room)
 
 physical_bounds = sources["physical_domain_box"].GetDataInformation().GetBounds()
-physical_extent = [main.pml_size, main.pml_size + main.domain_shape[0], main.pml_size, main.pml_size + main.domain_shape[1], 0, main.grid_shape[2] - 1]
+physical_extent = [main.pml_size, main.pml_size + main.domain_shape[0], main.pml_size, main.pml_size + main.domain_shape[1]]  # nodes along x and y
 for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -main.cell_size / 1e3), ("B", "nT", "Comparison B", -main.cell_size / 2e3)]:
     comparison_layout = CreateLayout(layout_name)
     comparison_layout.SplitHorizontal(0, 1 / 3)
@@ -300,8 +300,10 @@ for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -ma
     columns = [(f"reference_{field}", field, "reference"), (f"reconstructed_{field}", field, "reconstructed"), (f"difference_{field}", f"{field}_difference", "difference")]
     slices = []
     for source_name, array_name, title in columns:
+        sources[source_name].UpdatePipeline(peak_time)
+        highest_node = sources[source_name].GetDataInformation().GetExtent()[5]  # the reconstruction stops at the surface
         physical_part = ExtractSubset(registrationName=f"{source_name}_physical_domain", Input=sources[source_name])
-        physical_part.VOI = physical_extent
+        physical_part.VOI = [*physical_extent, 0, highest_node]
         plane = Slice(registrationName=f"{source_name}_horizontal_slice", Input=physical_part)
         plane.SliceType.Origin = [(physical_bounds[0] + physical_bounds[1]) / 2, (physical_bounds[2] + physical_bounds[3]) / 2, slice_height]
         plane.SliceType.Normal = [0, 0, 1]

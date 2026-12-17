@@ -1,76 +1,77 @@
-# Case 21: the ground field from magnetometers, with B as boundary condition
+# Case 21: the ground field from synthetic magnetometers, with B as boundary condition
 
 Question: with $\mathbf B$ measured at ground stations, does a simulation of the ground alone, with the
-boundary condition $B_x = \overline B_x$, $B_y = \overline B_y$ on the surface, give $\mathbf E$ on the ground?
+boundary condition $\mathbf e_z\times\mathbf B = \mathbf e_z\times\overline{\mathbf B}$ on its top face, give
+$\mathbf E$ and $\mathbf B$ on the ground? Here the magnetometers are synthetic, taken from a reference run, so the
+answer is known; case_22 is the same method with the IMAGE data.
 
-Theory: `notes-umea/03_physics.tex`, "Second approach: direct data reconstruction" (after
-Araújo 2026, Sec. 1.2). Every parameter is at the top of `main.py`.
+Theory: `notes-umea/03_physics.tex`, "B data", "Implemented approach: synthetic data before $t_0$".
+Every parameter is at the top of `main.py`.
 
 ## Same problem as case_20
 
-Grid, ground, time window, reference current, stations and measurement times are those of
-case_20, so the two results can be compared:
+Ground, time window, reference current, stations and measurement times are those of case_20, so the two
+results can be compared:
 
-- 600 km x 600 km on Umeå, 300 km high, 10 km cells, 10 PML cells on every side, 150 000 steps (2.86 s);
+- 600 km x 600 km on Umeå, 10 km cells, 10 PML cells on every PML face, 150 000 steps (2.86 s);
 - reference: the current vortex of case_20 on $z_0 = 100$ km (3 x 3 cubic B-splines on the whole grid,
-  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$); `results/reference.npz` is identical to case_20's;
-- 3 stations in random cells of the physical domain (seed 0), the same cells and the same data
-  as case_20 (`results/inversion.npz`);
+  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; `results/reference.npz` is
+  identical to case_20's;
+- 3 stations in random cells of the physical domain (seed 0), the same cells as case_20, the magnetometer at
+  the centre of the cell;
 - 10 measurement times $t_m = m\,T/10$.
 
 ## Run
 
 ```
-./run.sh                # two simulations, about 90 s on the laptop GPU; output in results/log.txt
+./run.sh                # two simulations, about 30 s on the laptop GPU; output in results/log.txt
 ./run_postprocess.sh    # figures, ParaView files; then open results/paraview/fields.pvsm
 ```
 
-`run.sh` rebuilds `src/libfdtd.so`. On the laptop `nvidia-smi` fails now ("Driver/library version
-mismatch"), so the build step stops; `python -u main.py` with the existing library runs.
-
 ## Method
 
-1. **Reference** and **data**: as in case_20, $B_x$, $B_y$ on the plane $k_g + 1/2$ (5 km above the
-   ground) and $B_z$ on the ground at the 3 stations, at the 10 measurement times.
-2. **Boundary data on the plane $k_g + 1/2$.** Cubic spline in time through the 10 data and the quiet
-   start $\mathbf B = 0$ at $t = 0$; thin-plate spline in space (written out as in the notes,
-   `thin_plate_spline_weights`). With 3 stations the thin-plate spline is the plane through the 3
-   values.
-3. **Ground with the boundary condition**, no ionospheric current, start from zero fields at $t_0 = 0$
-   (quiet start, so $\lambda = 0$).
+1. **Reference**: as in case_20, all faces `pml`.
+2. **Synthetic data**: $\mathbf B$ of the reference at the 3 stations at the 10 measurement times
+   (`utils/interpolation.py`, `sample_stations`: bilinear on the plane of each component; $B_x$, $B_y$ half a cell
+   above the surface, $B_z$ on it).
+3. **Boundary data** on the top face (`utils/interpolation.py`): Shepard weights with gradient correction
+   ($p = 4$, $\nu = 1$) in space at every measurement time; piecewise linear in time between the measurement times
+   and a linear ramp from $\mathbf B = 0$ at $t = 0$ (quiet start, `ramp_start_time`) to the first one.
+4. **Reconstruction**: the ground alone, no ionospheric current, zero fields at $t = 0$. Box of 600 km x 600 km x
+   70 km (six ground layers and the surface plane), `face_types`: top face `pmc`, the five others `pml`. The grid
+   is 80 x 80 x 18 nodes: the first 17 layers along $z$ are those of the reference grid, the 18th is the outer layer
+   of the PMC face (`src/simulation.cuh`).
 
 ## How the boundary condition is set
 
-`src` has no function that writes $\mathbf H$. The hook `make_tangential_field_hook` adds, after the
-update of $\mathbf E$, the current $J_x = (\overline H_y - H_y)/\Delta$, $J_y = -(\overline H_x - H_x)/\Delta$ on the
-surface edges. `add_current_density` subtracts $J$ times the same coefficient as the curl of
-$\mathbf H$, so the update of $E_x$, $E_y$ on $k_g$ sees the data instead of the simulated $H_x$, $H_y$ of
-the plane $k_g + 1/2$. The rest of the ground uses nothing above that plane: the ground solves the
-problem with the boundary condition, and the air above is a passive copy that it ignores. The
-data are 0 on the outer rows where the solver keeps $\mathbf H = 0$.
-
-Check (trial with 36 stations, data at every step of a 600-step run): with the exact $\mathbf B$ on every face of the plane the run equals the
-reference up to $7.5\cdot10^{-7}$ (single precision).
+`run_simulation(face_types, face_data)`: `face_data["z_high"](n)` gives $H_x$, $H_y$ on the plane $k_g + 1/2$ at
+$t_{n+1/2}$, written after every update of $\mathbf H$, so the update of $E_x$, $E_y$ on the surface plane $k_g$ sees the data.
+The rest of the ground uses nothing above that plane. Test: `tests/test_pmc_faces.py` (a box truncated with PMC faces,
+driven by the exact data of a larger run, reproduces it with error 0).
 
 ## Results
 
-`results/`, as in case_20: `reference.npz`, `reconstructed.npz` (arrays `E`, `B` of shape
-(times, 3, grid) at the 10 measurement times), `inversion.npz` (stations, steps, data, reference
-amplitudes), `log.txt`, `paraview/` (same file names as case_20).
+`results/`: `reference.npz` and `reconstructed.npz` (arrays `E`, `B` of shape (times, 3, grid) at the 10 measurement
+times; the reconstruction on its 80 x 80 x 18 grid), `stations.npz` (stations, data and simulated $\mathbf B$ at the
+stations, reference amplitudes), `log.txt`, `figures/`, `paraview/`.
 
-Differences reconstruction $-$ reference, divided by the largest reference norm over time
-(`results/log.txt`). The ground holds the components in $z \le 0$ of the physical domain:
-$E_x$, $E_y$ up to the surface, $E_z$ up to $-5$ km, $B_x$, $B_y$ up to $-5$ km, $B_z$ up to the surface.
+`figures/`: `surface_maps.pdf`, `differences_in_time.pdf`, `stations_magnetic_field.pdf` (data and reconstruction, one row
+per station, one column per component), `stations_magnetic_field_error.pdf` (reconstruction $-$ data).
 
-| $t$ (s) | $E$, physical domain | $B$, physical domain | $E$, ground | $B$, ground |
-|---|---|---|---|---|
-| 0.286 | 0.0085 | 0.14 | 2.0 | 0.29 |
-| 1.430 | 0.50 | 1.2 | 4.5 | 3.6 |
-| 2.860 | 1.0 | 0.28 | 2.1 | 1.5 |
+Differences reconstruction $-$ reference in the ground, divided by the largest reference norm over time
+(`results/log.txt`). The ground holds the components in $z \le 0$ of the physical domain: $E_x$, $E_y$ up to the
+surface, $E_z$ up to $-5$ km, $B_x$, $B_y$ up to $-5$ km, $B_z$ up to the surface.
 
-- The reference has $E \sim 10^6$ V/km in the air (charge of the sheet current in the PML, as in case_20),
-  so the "physical domain" columns are dominated by the air; the ground columns answer the question.
-- With 3 stations the boundary data are a plane: up to 1800 nT in the corners against 280 nT in the
-  reference (tab "Boundary data" of ParaView), and the ground fields are several times too large.
-  $B_z$ at the stations differs from the measured one by 27 % (the mismatch $B_z - \overline B_z$ of the notes).
-- An earlier trial with 36 stations (data every 1000 steps, another reference current) gave a ground error of 20 % at the surface.
+| $t$ (s) | $E$, ground | $B$, ground |
+|---|---|---|
+| 0.286 | 0.38 | 0.068 |
+| 1.430 | 0.90 | 0.84 |
+| 2.860 | 0.51 | 0.36 |
+
+- At the stations $B_x$, $B_y$ of the reconstruction equal the data (error below $10^{-3}$ nT, single precision): they
+  are the boundary data. $B_z$ is the check of the notes (Step 5): it differs from the data by 35 % in the 2-norm over
+  stations and times, up to 18 nT against 55 nT.
+- With 3 stations the boundary data are smooth (tab "Boundary data" of ParaView), the reference is a vortex; the
+  ground fields are of the order of the reference, not equal to it.
+- The thin-plate spline and the cubic spline in time of the first version of this case are replaced by the
+  interpolation of case_22; the first version reached 2 to 5 (E) and 0.3 to 3.7 (B) with the same 3 stations.

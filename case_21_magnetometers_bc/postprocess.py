@@ -4,7 +4,7 @@ import os
 
 import main  # puts the folder of utils on the path
 import numpy as np
-from utils import preprocess, vtk_files
+from utils import interpolation, preprocess, vtk_files
 
 # Writes the results of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # Time series at the measurement times:
@@ -12,7 +12,8 @@ from utils import preprocess, vtk_files
 #   difference_E.pvd, difference_B.pvd: arrays E_difference, B_difference, reconstructed minus reference.
 #   reference_current.pvd: surface current density (A/m) on the plane z = z0, array reference_current.
 #   reference_boundary.pvd, reconstructed_boundary.pvd: B_x, B_y (nT) on the plane k_g + 1/2 (z = 5 km) at the cell centres: the reference, and the boundary data of the reconstruction
-#   (thin-plate spline of the station values), arrays reference_boundary and reconstructed_boundary.
+#   (interpolation of the station values at the measurement times), arrays reference_boundary and reconstructed_boundary.
+# The reconstruction is the ground alone: its series and the difference series stop at the surface plane k_g (z = 0).
 # stations.vtp: a cross at every station. sigma.vti: vector (S/m) on the primal nodes.
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
 # projection_center.vtp: vertical line from the ground at the center of the map projection (main.py), the middle of the grid.
@@ -136,16 +137,21 @@ def grid_planes(is_dual):
 
 
 def write_field_series(name, array_name, fields, scale, node_offset, times):
-    """Time series name.pvd of fields (times, 3, *grid_shape), multiplied by scale, on the nodes shifted by node_offset cells."""
+    """Time series name.pvd of fields (times, 3, *grid_shape), multiplied by scale, on the nodes shifted by node_offset cells.
+
+    The grid is the first nodes of the extended grid along every axis, as many as fields has.
+    """
+    grid_shape = fields.shape[2:]
+    pml_mask = in_pml[tuple(slice(0, node_count) for node_count in grid_shape)]
     time_steps = []
     for time_index, (time, field) in enumerate(zip(times, fields)):
         file_name = f"steps/{name}_{time_index:02d}.vti"
         vtk_files.write_image_data(
             f"results/paraview/{file_name}",
-            extended_shape,
+            grid_shape,
             position_km(node_offset, node_offset, node_offset),
             spacing_km,
-            {array_name: np.moveaxis(field, 0, -1) * scale, "pml": in_pml},
+            {array_name: np.moveaxis(field, 0, -1) * scale, "pml": pml_mask},
         )
         time_steps.append((time, file_name))
     vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
@@ -235,7 +241,10 @@ vtk_files.write_polylines(
 )
 
 conductivity = main.create_conductivity(
-    ground_conductivity, main.domain_shape, main.air_conductivity, pml_size
+    ground_conductivity,
+    main.domain_shape,
+    main.air_conductivity,
+    main.reference_layer_counts,
 )
 vtk_files.write_image_data(
     "results/paraview/sigma.vti",
@@ -245,10 +254,9 @@ vtk_files.write_image_data(
     {"sigma": np.moveaxis(conductivity, 0, -1), "pml": in_pml},
 )
 
-inversion = np.load("results/inversion.npz")
-measurement_steps = inversion["measurement_steps"]
-times = measurement_steps * main.time_step
-station_nodes = inversion["station_nodes"]
+stations = np.load("results/stations.npz")
+times = stations["data_times"]
+station_nodes = stations["station_nodes"]
 station_crosses = []
 for station_i, station_j in station_nodes:
     center = position_km(station_i + 0.5, station_j + 0.5, surface_index)
@@ -267,38 +275,33 @@ shape_currents = main.create_shape_currents(
     main.spline_count_x, main.spline_count_y, main.grid_shape, main.cell_size
 )
 write_current_series(
-    "reference_current", inversion["reference_amplitudes"], shape_currents, times
+    "reference_current", stations["reference_amplitudes"], shape_currents, times
 )
 
-reference_fields = np.load("results/reference.npz")
-reconstructed_fields = np.load("results/reconstructed.npz")
-plane_i, plane_j = np.indices(extended_shape[:2])
+reference_fields = {
+    field: array for field, array in np.load("results/reference.npz").items()
+}
+ground_layers = (..., slice(0, surface_index + 1))
+reconstructed_fields = {
+    field: array[ground_layers]
+    for field, array in np.load("results/reconstructed.npz").items()
+}
 reference_boundary = [
     (magnetic_field[0, :, :, surface_index], magnetic_field[1, :, :, surface_index])
     for magnetic_field in reference_fields["B"]
 ]
-station_values = inversion["data"]  # T, (times, stations, 3)
-reconstructed_boundary = []
-for component, face_component in enumerate("xy"):
-    weights = main.solver_plane_mask(face_component, main.grid_shape).reshape(
-        -1, 1
-    ) * main.thin_plate_spline_weights(
-        main.face_positions(
-            face_component, station_nodes[:, 0], station_nodes[:, 1], main.cell_size
-        )
-        / 1e3,
-        main.face_positions(face_component, plane_i, plane_j, main.cell_size).reshape(
-            -1, 2
-        )
-        / 1e3,
-    )
-    reconstructed_boundary.append(
-        (weights @ station_values[:, :, component].T).T.reshape(-1, *extended_shape[:2])
-    )
+boundary_fields = main.vacuum_permeability * interpolation.create_boundary_fields(
+    stations["data_field"],
+    stations["station_positions"],
+    extended_shape[:2],
+    main.cell_size,
+    main.interpolation_exponent,
+    main.gradient_correction_factor,
+    main.vacuum_permeability,
+)  # T
+reconstructed_boundary = [(field[0], field[1]) for field in boundary_fields]
 write_boundary_series("reference_boundary", reference_boundary, times)
-write_boundary_series(
-    "reconstructed_boundary", list(zip(*reconstructed_boundary)), times
-)
+write_boundary_series("reconstructed_boundary", reconstructed_boundary, times)
 
 for name, fields in [
     ("reference", reference_fields),
@@ -317,7 +320,7 @@ for field, scale, node_offset in [
     write_field_series(
         f"difference_{field}",
         f"{field}_difference",
-        reconstructed_fields[field] - reference_fields[field],
+        reconstructed_fields[field] - reference_fields[field][ground_layers],
         scale,
         node_offset,
         times,
