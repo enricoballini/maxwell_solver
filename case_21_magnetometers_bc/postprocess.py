@@ -50,8 +50,8 @@ ground_conductivity = main_reference.create_ground_conductivity(
 cell_km = domain_reference.cell_size / 1e3
 spacing_km = (cell_km, cell_km, cell_km)
 domain_start = domain_reference.reference_grid.domain_start
-surface_index = domain_start[2] + ground_conductivity.shape[2]
-sheet_node = surface_index + round(
+ground_surface_z_index = domain_start[2] + ground_conductivity.shape[2]
+current_sheet_z_index = ground_surface_z_index + round(
     main_reference.sheet_height / domain_reference.cell_size
 )
 domain_shape = domain_reference.reference_grid.domain_shape
@@ -66,7 +66,7 @@ def position_km(index_x, index_y, index_z):
             [
                 index_x - domain_start[0],
                 index_y - domain_start[1],
-                index_z - surface_index,
+                index_z - ground_surface_z_index,
             ]
         )
         * cell_km
@@ -124,7 +124,7 @@ def grid_planes(is_dual):
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(
-        [extended_shape[0] // 2, extended_shape[1] // 2, surface_index]
+        [extended_shape[0] // 2, extended_shape[1] // 2, ground_surface_z_index]
     ):
         for line_axis in [axis for axis in range(3) if axis != fixed_axis]:
             other_axis = 3 - fixed_axis - line_axis
@@ -190,7 +190,7 @@ def write_current_series(name, amplitudes, shape_currents, times):
         vtk_files.write_image_data(
             f"results/paraview/{file_name}",
             sheet_current.shape[:3],
-            position_km(0, 0, sheet_node),
+            position_km(0, 0, current_sheet_z_index),
             spacing_km,
             {name: sheet_current},
         )
@@ -211,7 +211,7 @@ def write_boundary_series(name, tangential_fields, times):
         vtk_files.write_image_data(
             f"results/paraview/{file_name}",
             boundary.shape[:3],
-            position_km(0.5, 0.5, surface_index + 0.5),
+            position_km(0.5, 0.5, ground_surface_z_index + 0.5),
             spacing_km,
             {name: boundary * nanotesla_per_tesla},
         )
@@ -242,7 +242,9 @@ vtk_files.write_polylines(
 projection_center = np.array(
     [
         position_km(
-            extended_shape[0] / 2, extended_shape[1] / 2, surface_index + height
+            extended_shape[0] / 2,
+            extended_shape[1] / 2,
+            ground_surface_z_index + height,
         )
         for height in (0, 20)
     ]
@@ -275,7 +277,7 @@ times = stations["data_times"]
 station_nodes = stations["station_nodes"]
 station_crosses = []
 for station_i, station_j in station_nodes:
-    center = position_km(station_i + 0.5, station_j + 0.5, surface_index)
+    center = position_km(station_i + 0.5, station_j + 0.5, ground_surface_z_index)
     for direction in np.eye(3)[:2]:
         station_crosses.append(
             np.array(
@@ -296,16 +298,16 @@ write_current_series(
     "reference_current", stations["reference_amplitudes"], shape_currents, times
 )
 
-reference_fields = {
-    field: array for field, array in np.load("results/reference.npz").items()
-}
-ground_layers = (..., slice(0, surface_index + 1))
+reference_fields = {name: np.load(f"results/{name}_reference.npy") for name in "EB"}
+ground_layers = (..., slice(0, ground_surface_z_index + 1))
 reconstructed_fields = {
-    field: array[ground_layers]
-    for field, array in np.load("results/reconstructed.npz").items()
+    name: np.load(f"results/{name}_reconstructed.npy")[ground_layers] for name in "EB"
 }
 reference_boundary = [
-    (magnetic_field[0, :, :, surface_index], magnetic_field[1, :, :, surface_index])
+    (
+        magnetic_field[0, :, :, ground_surface_z_index],
+        magnetic_field[1, :, :, ground_surface_z_index],
+    )
     for magnetic_field in reference_fields["B"]
 ]
 boundary_fields = (

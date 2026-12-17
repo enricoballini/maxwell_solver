@@ -201,11 +201,11 @@ def create_hats(times, center_times, half_width):
 
 
 def make_sheet_current_hook(shape_currents, amplitude_series, sheet_node):
-    """Hook add_sources: J^{n+1/2} = sum_a amplitude_series[n, a] r_a on the plane
+    """add_sources_hook: J^{n+1/2} = sum_a amplitude_series[n, a] r_a on the plane
     k = sheet_node; shape_currents = (r_a on the Ex edges, r_a on the Ey edges).
     """
 
-    def add_sources(simulation, step):
+    def add_sources_hook(simulation, step):
         for axis, shape_current in zip("xy", shape_currents):
             fdtd.add_current_density(
                 simulation,
@@ -214,7 +214,7 @@ def make_sheet_current_hook(shape_currents, amplitude_series, sheet_node):
                 np.tensordot(amplitude_series[step], shape_current, 1)[:, :, None],
             )
 
-    return add_sources
+    return add_sources_hook
 
 
 def simulate(
@@ -235,13 +235,15 @@ def simulate(
         electric_fields.append(electric_field)
         magnetic_fields.append(magnetic_field)
 
-    before_magnetic_update, after_magnetic_update = time_stepping.make_sampling_hooks(
-        measurement_interval, vacuum_permeability, store_sample
+    before_magnetic_update_hook, after_magnetic_update_hook = (
+        time_stepping.make_sampling_hooks(
+            measurement_interval, vacuum_permeability, store_sample
+        )
     )
     run_simulation(
-        before_magnetic_update=before_magnetic_update,
-        after_magnetic_update=after_magnetic_update,
-        add_sources=make_sheet_current_hook(
+        before_magnetic_update_hook=before_magnetic_update_hook,
+        after_magnetic_update_hook=after_magnetic_update_hook,
+        add_sources_hook=make_sheet_current_hook(
             shape_currents, amplitude_series, sheet_node
         ),
     )

@@ -16,7 +16,7 @@ results can be compared:
 
 - 600 km x 600 km on Umeå, 10 km cells, 10 PML cells on every PML face, 150 000 steps (2.86 s);
 - reference: the current vortex of case_20 on $z_0 = 100$ km (3 x 3 cubic B-splines on the whole grid,
-  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; `results/reference.npz` is
+  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; `results/E_reference.npy` and `B_reference.npy` are
   identical to case_20's;
 - 3 stations in random cells of the physical domain (seed 0), the same cells as case_20, the magnetometer at
   the centre of the cell;
@@ -25,8 +25,8 @@ results can be compared:
 ## Run
 
 ```
-./run.sh                # main_reference.py, then main_reconstruction.py (reads results/reference.npz); output in results/log_reference.txt and results/log_reconstruction.txt
-./run_postprocess.sh    # figures, ParaView files; then open results/paraview/fields.pvsm
+./run.sh                # main_reference.py, then main_reconstruction.py (reads results/E_reference.npy and B_reference.npy); output in results/log_reference.txt and results/log_reconstruction.txt
+./run_postprocess.sh    # compare.py (comparison, stations.npz), figures, ParaView files; then open results/paraview/fields.pvsm
 ```
 
 ## Method
@@ -52,7 +52,7 @@ driven by the exact data of a larger run, reproduces it with error 0).
 
 ## Results
 
-`results/`: `reference.npz` and `reconstructed.npz` (arrays `E`, `B` of shape (times, 3, grid) at the 10 measurement
+`results/`: `E_reference.npy`, `B_reference.npy`, `E_reconstructed.npy` and `B_reconstructed.npy` (shape (times, 3, grid) at the 10 measurement
 times; the reconstruction on its 80 x 80 x 18 grid), `stations.npz` (stations, data and simulated $\mathbf B$ at the
 stations, reference amplitudes), `log_reference.txt`, `log_reconstruction.txt`, `figures/`, `paraview/`.
 
@@ -60,7 +60,7 @@ stations, reference amplitudes), `log_reference.txt`, `log_reconstruction.txt`, 
 per station, one column per component), `stations_magnetic_field_error.pdf` (reconstruction $-$ data).
 
 Differences reconstruction $-$ reference in the ground, divided by the largest reference norm over time
-(`results/log_reconstruction.txt`). The ground holds the components in $z \le 0$ of the physical domain: $E_x$, $E_y$ up to the
+(printed by `compare.py`). The ground holds the components in $z \le 0$ of the physical domain: $E_x$, $E_y$ up to the
 surface, $E_z$ up to $-5$ km, $B_x$, $B_y$ up to $-5$ km, $B_z$ up to the surface.
 
 | $t$ (s) | $E$, ground | $B$, ground |

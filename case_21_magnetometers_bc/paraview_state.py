@@ -335,9 +335,9 @@ AssignViewToLayout(view=padding_view, layout=CreateLayout("Conductivity padding"
 sigma_data = servermanager.Fetch(sources["sigma"])
 first_x, last_x, first_y, last_y, first_z, _ = sigma_data.GetExtent()
 spacing = sigma_data.GetSpacing()
-surface_index = round(-sigma_data.GetOrigin()[2] / spacing[2])
+ground_surface_z_index = round(-sigma_data.GetOrigin()[2] / spacing[2])
 ground = ExtractSubset(registrationName="sigma_ground", Input=sources["sigma"])
-ground.VOI = [first_x, last_x, first_y, last_y, first_z, surface_index]
+ground.VOI = [first_x, last_x, first_y, last_y, first_z, ground_surface_z_index]
 ground.UpdatePipeline()
 ground_bounds = ground.GetDataInformation().GetBounds()
 

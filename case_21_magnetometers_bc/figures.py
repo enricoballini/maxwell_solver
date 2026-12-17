@@ -5,9 +5,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import BoundaryNorm
 
+import compare
 import domain_reconstruction
 import domain_reference
-import main_reconstruction
 import main_reference
 from utils import station_figures
 
@@ -19,11 +19,11 @@ color_bin_count = 10
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs("results/figures", exist_ok=True)
-reference = np.load("results/reference.npz")
-reconstructed = np.load("results/reconstructed.npz")
+reference = {name: np.load(f"results/{name}_reference.npy") for name in "EB"}
+reconstructed = {name: np.load(f"results/{name}_reconstructed.npy") for name in "EB"}
 stations = np.load("results/stations.npz")
 measurement_times = stations["data_times"]
-surface_index = (
+ground_surface_z_index = (
     domain_reference.reference_grid.domain_start[2]
     + main_reference.create_ground_conductivity(
         main_reference.conductivity_file,
@@ -44,7 +44,7 @@ cell_km = domain_reference.cell_size / 1e3
 
 def horizontal_electric_field(run, time_index):
     """|(E_x, E_y)| (V/km) at the centres of the surface cells of the physical domain."""
-    electric_x, electric_y = run["E"][time_index, :2, :, :, surface_index]
+    electric_x, electric_y = run["E"][time_index, :2, :, :, ground_surface_z_index]
     cell_x = (electric_x[:-1, :-1] + electric_x[:-1, 1:]) / 2  # (i + 1/2, j + 1/2)
     cell_y = (electric_y[:-1, :-1] + electric_y[1:, :-1]) / 2
     return volts_per_kilometer_per_volt_per_meter * np.hypot(cell_x, cell_y)[physical]
@@ -52,7 +52,10 @@ def horizontal_electric_field(run, time_index):
 
 def vertical_magnetic_field(run, time_index):
     """B_z (nT) at the centres of the surface cells of the physical domain."""
-    return nanotesla_per_tesla * run["B"][time_index, 2, :, :, surface_index][physical]
+    return (
+        nanotesla_per_tesla
+        * run["B"][time_index, 2, :, :, ground_surface_z_index][physical]
+    )
 
 
 def show_map(axes, values, value_range, title, colorbar_label):
@@ -121,15 +124,18 @@ figure.savefig("results/figures/surface_maps.pdf")
 figure, axes = plt.subplots(figsize=(4.5, 3))
 for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
     reconstructed_values, reference_values = (
-        main_reconstruction.ground_values(
-            fields[name], surface_index, name, domain_reconstruction.ground_grid
+        compare.ground_values(
+            fields[name],
+            ground_surface_z_index,
+            name,
+            domain_reconstruction.ground_grid,
         )
         for fields in (reconstructed, reference)
     )
     axes.semilogy(
         measurement_times,
-        main_reconstruction.norms_per_time(reconstructed_values - reference_values)
-        / main_reconstruction.norms_per_time(reference_values).max(),
+        compare.norms_per_time(reconstructed_values - reference_values)
+        / compare.norms_per_time(reference_values).max(),
         color=color,
         label=f"${name}$, ground",
     )

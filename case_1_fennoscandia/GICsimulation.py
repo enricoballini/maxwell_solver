@@ -120,14 +120,14 @@ time_stepping.run_simulation(
     relative_permittivity=(eps_infx, eps_infy, eps_infz),
     face_types={face: "pml" for face in fdtd.face_names},
     face_data={},
-    before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
+    before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
         step_count=timeSteps,
         progress_interval=progress_interval,
         snapshot_interval=snapshot_interval,
         save_snapshot=save_fields,
     ),
-    after_magnetic_update=time_stepping.do_nothing,
-    add_sources=time_stepping.make_box_current_hook(
+    after_magnetic_update_hook=time_stepping.do_nothing_hook,
+    add_sources_hook=time_stepping.make_box_current_hook(
         current_axis="x", box_indices=current_indices, current_series=g, cell_size=delX
     ),
 )

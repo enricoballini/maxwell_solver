@@ -170,16 +170,18 @@ def make_boundary_data(data_times, boundary_fields, ramp_start_time, time_step):
     return boundary_data
 
 
-def sample_stations(magnetic_field, station_positions, surface_index, cell_size):
+def sample_stations(
+    magnetic_field, station_positions, ground_surface_z_index, cell_size
+):
     """B_x, B_y, B_z (T) of a simulated magnetic field (3, nodes) at the stations, shape
     (stations, 3): bilinear interpolation on the plane of each component. B_x, B_y are half a
-    cell above the surface plane surface_index, B_z on it."""
+    cell above the surface plane ground_surface_z_index, B_z on it."""
     station_i, station_j = station_positions.T / cell_size
     plane_offsets = {0: (0, 0.5), 1: (0.5, 0), 2: (0.5, 0.5)}
     return np.stack(
         [
             map_coordinates(
-                magnetic_field[component, :, :, surface_index],
+                magnetic_field[component, :, :, ground_surface_z_index],
                 [station_i - offset_i, station_j - offset_j],
                 order=1,
                 mode="nearest",

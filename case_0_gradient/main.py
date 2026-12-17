@@ -156,7 +156,7 @@ if __name__ == "__main__":
         relative_permittivity=(relative_permittivity,) * 3,
         face_types={face: "pml" for face in fdtd.face_names},
         face_data={},
-        before_magnetic_update=time_stepping.make_progress_and_snapshot_hook(
+        before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
             progress_interval=progress_interval,
             snapshot_interval=snapshot_interval,
@@ -166,8 +166,8 @@ if __name__ == "__main__":
                 surface_index=ground_layer_count,
             ),
         ),
-        after_magnetic_update=time_stepping.do_nothing,
-        add_sources=time_stepping.make_box_current_hook(
+        after_magnetic_update_hook=time_stepping.do_nothing_hook,
+        add_sources_hook=time_stepping.make_box_current_hook(
             current_axis=current_axis,
             box_indices=current_indices,
             current_series=source_current,

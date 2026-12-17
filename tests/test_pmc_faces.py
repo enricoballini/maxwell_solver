@@ -57,7 +57,9 @@ def create_materials(grid_shape):
     return conductivity, relative_permittivity
 
 
-def run_box(simulation_grid, face_data, materials, add_sources, after_magnetic_update):
+def run_box(
+    simulation_grid, face_data, materials, add_sources_hook, after_magnetic_update_hook
+):
     time_stepping.run_simulation(
         cell_size=cell_size,
         time_step=time_step,
@@ -79,20 +81,20 @@ def run_box(simulation_grid, face_data, materials, add_sources, after_magnetic_u
         relative_permittivity=materials[1],
         face_types=simulation_grid.face_types,
         face_data=face_data,
-        before_magnetic_update=time_stepping.do_nothing,
-        after_magnetic_update=after_magnetic_update,
-        add_sources=add_sources,
+        before_magnetic_update_hook=time_stepping.do_nothing_hook,
+        after_magnetic_update_hook=after_magnetic_update_hook,
+        add_sources_hook=add_sources_hook,
     )
 
 
 def create_source_hook(position, current_axis, pulse):
-    """Hook add_sources: a current of source_length nodes along current_axis around position."""
+    """add_sources_hook: a current of source_length nodes along current_axis around position."""
     first_node = list(position)
     first_node[current_axis] -= source_length // 2
     shape = [1, 1, 1]
     shape[current_axis] = source_length
 
-    def add_sources(simulation, step):
+    def add_sources_hook(simulation, step):
         fdtd.add_current_density(
             simulation,
             "xyz"[current_axis],
@@ -100,7 +102,7 @@ def create_source_hook(position, current_axis, pulse):
             np.full(shape, pulse[step] / cell_size**2),
         )
 
-    return add_sources
+    return add_sources_hook
 
 
 def compare_box_with_reference(pmc_faces):
@@ -198,7 +200,7 @@ def compare_box_with_reference(pmc_faces):
             tuple(array[box_in_reference] for array in axis_materials)
             for axis_materials in materials
         ),
-        time_stepping.do_nothing,
+        time_stepping.do_nothing_hook,
         keep_box,
     )
 

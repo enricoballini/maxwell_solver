@@ -172,26 +172,26 @@ def create_polynomial_pulse(times, duration):
     return 16 * scaled_times**2 * (1 - scaled_times) ** 2
 
 
-def make_sheet_current_hook(shape_currents, amplitude_series, sheet_node):
-    """Hook add_sources: J^{n+1/2} = sum_a amplitude_series[n, a] r_a on the plane
-    k = sheet_node; shape_currents = (r_a on the Ex edges, r_a on the Ey edges).
+def make_sheet_current_hook(shape_currents, amplitude_series, current_sheet_z_index):
+    """add_sources_hook: J^{n+1/2} = sum_a amplitude_series[n, a] r_a on the plane
+    k = current_sheet_z_index; shape_currents = (r_a on the Ex edges, r_a on the Ey edges).
     """
 
-    def add_sources(simulation, step):
+    def add_sources_hook(simulation, step):
         for axis, shape_current in zip("xy", shape_currents):
             fdtd.add_current_density(
                 simulation,
                 axis,
-                (0, 0, sheet_node),
+                (0, 0, current_sheet_z_index),
                 np.tensordot(amplitude_series[step], shape_current, 1)[:, :, None],
             )
 
-    return add_sources
+    return add_sources_hook
 
 
 def simulate(
     run_simulation,
-    add_sources,
+    add_sources_hook,
     step_count,
     progress_interval,
     measurement_interval,
@@ -206,23 +206,23 @@ def simulate(
         electric_fields.append(electric_field)
         magnetic_fields.append(magnetic_field)
 
-    keep_previous_magnetic_field, after_magnetic_update = (
+    keep_previous_magnetic_field_hook, after_magnetic_update_hook = (
         time_stepping.make_sampling_hooks(
             measurement_interval, vacuum_permeability, store_sample
         )
     )
-    report_progress = time_stepping.make_progress_and_snapshot_hook(
-        step_count, progress_interval, progress_interval, time_stepping.do_nothing
+    report_progress_hook = time_stepping.make_progress_and_snapshot_hook(
+        step_count, progress_interval, progress_interval, time_stepping.do_nothing_hook
     )
 
-    def before_magnetic_update(simulation, step):
-        keep_previous_magnetic_field(simulation, step)
-        report_progress(simulation, step)
+    def before_magnetic_update_hook(simulation, step):
+        keep_previous_magnetic_field_hook(simulation, step)
+        report_progress_hook(simulation, step)
 
     run_simulation(
-        before_magnetic_update=before_magnetic_update,
-        after_magnetic_update=after_magnetic_update,
-        add_sources=add_sources,
+        before_magnetic_update_hook=before_magnetic_update_hook,
+        after_magnetic_update_hook=after_magnetic_update_hook,
+        add_sources_hook=add_sources_hook,
     )
     return np.array(electric_fields), np.array(magnetic_fields)
 
@@ -278,17 +278,19 @@ if __name__ == "__main__":
         projection_scale_factor,
         earth_radius,
     )
-    surface_index = (
+    ground_surface_z_index = (
         domain_reference.reference_grid.domain_start[2] + ground_conductivity.shape[2]
     )  # k_g
-    sheet_node = surface_index + round(sheet_height / domain_reference.cell_size)
+    current_sheet_z_index = ground_surface_z_index + round(
+        sheet_height / domain_reference.cell_size
+    )
     shape_currents = create_shape_currents(
         spline_count_x, spline_count_y, domain_reference.reference_grid
     )
     source_times = (np.arange(step_count) + 0.5) * time_step  # s, t_{n+1/2}
 
-    # the sheet current, the ground and the air above it, as in case_20
     print("reference run: sheet current, ground below", flush=True)
+
     reference_electric_fields, reference_magnetic_fields = simulate_with_sources(
         functools.partial(
             run_simulation,
@@ -309,14 +311,11 @@ if __name__ == "__main__":
             reference_current
             * create_polynomial_pulse(source_times, duration)[:, None]
             * np.ones(shape_count),
-            sheet_node,
+            current_sheet_z_index,
         ),
     )
-    np.savez(
-        "results/reference.npz",
-        E=reference_electric_fields,
-        B=reference_magnetic_fields,
-    )
+    np.save("results/E_reference.npy", reference_electric_fields)
+    np.save("results/B_reference.npy", reference_magnetic_fields)
 
     fdtd.reset_gpu()
 

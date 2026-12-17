@@ -151,7 +151,7 @@ def run(run_number, first_run_samples):
         / (2 * time_step)
     )
 
-    def add_sources(simulation, step):
+    def add_sources_hook(simulation, step):
         current_hook(simulation, step)
         if run_number == 2 and step == 0:
             for component in range(3):
@@ -182,10 +182,12 @@ def run(run_number, first_run_samples):
                 ]
             )
 
-    before_magnetic_update, after_magnetic_update = time_stepping.make_sampling_hooks(
-        sample_interval=1,
-        vacuum_permeability=vacuum_permeability,
-        store_sample=store_sample,
+    before_magnetic_update_hook, after_magnetic_update_hook = (
+        time_stepping.make_sampling_hooks(
+            sample_interval=1,
+            vacuum_permeability=vacuum_permeability,
+            store_sample=store_sample,
+        )
     )
     tic = time.time()
     time_stepping.run_simulation(
@@ -207,9 +209,9 @@ def run(run_number, first_run_samples):
         relative_permittivity=(relative_permittivity,) * 3,
         face_types={face: "pml" for face in fdtd.face_names},
         face_data={},
-        before_magnetic_update=before_magnetic_update,
-        after_magnetic_update=after_magnetic_update,
-        add_sources=add_sources,
+        before_magnetic_update_hook=before_magnetic_update_hook,
+        after_magnetic_update_hook=after_magnetic_update_hook,
+        add_sources_hook=add_sources_hook,
     )
     print(
         f"grid {grid_shape}, {step_count} steps, {time.time() - tic:.3e} s", flush=True

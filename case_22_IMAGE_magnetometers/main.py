@@ -244,23 +244,23 @@ def simulate(
 ):
     """One simulation with the hooks that sample E and B every sample_interval steps and print
     the progress every progress_interval steps; store_sample(sample_number, E, B)."""
-    keep_previous_magnetic_field, after_magnetic_update = (
+    keep_previous_magnetic_field_hook, after_magnetic_update_hook = (
         time_stepping.make_sampling_hooks(
             sample_interval, vacuum_permeability, store_sample
         )
     )
-    report_progress = time_stepping.make_progress_and_snapshot_hook(
-        step_count, progress_interval, progress_interval, time_stepping.do_nothing
+    report_progress_hook = time_stepping.make_progress_and_snapshot_hook(
+        step_count, progress_interval, progress_interval, time_stepping.do_nothing_hook
     )
 
-    def before_magnetic_update(simulation, step):
-        keep_previous_magnetic_field(simulation, step)
-        report_progress(simulation, step)
+    def before_magnetic_update_hook(simulation, step):
+        keep_previous_magnetic_field_hook(simulation, step)
+        report_progress_hook(simulation, step)
 
     run_simulation(
-        before_magnetic_update=before_magnetic_update,
-        after_magnetic_update=after_magnetic_update,
-        add_sources=time_stepping.do_nothing,
+        before_magnetic_update_hook=before_magnetic_update_hook,
+        after_magnetic_update_hook=after_magnetic_update_hook,
+        add_sources_hook=time_stepping.do_nothing_hook,
     )
 
 
@@ -340,8 +340,12 @@ if __name__ == "__main__":
         projection_scale_factor,
         earth_radius,
     )
-    surface_index = ground_grid.domain_start[2] + ground_conductivity.shape[2]  # k_g
-    assert surface_index == ground_grid.shape[2] - 2  # the wall of the top face
+    ground_surface_z_index = (
+        ground_grid.domain_start[2] + ground_conductivity.shape[2]
+    )  # k_g
+    assert (
+        ground_surface_z_index == ground_grid.shape[2] - 2
+    )  # the wall of the top face
     run_simulation = functools.partial(
         time_stepping.run_simulation,
         cell_size=cell_size,
@@ -377,10 +381,10 @@ if __name__ == "__main__":
     def store_sample(sample_number, electric_field, magnetic_field):
         simulated_station_field.append(
             interpolation.sample_stations(
-                magnetic_field, station_positions, surface_index, cell_size
+                magnetic_field, station_positions, ground_surface_z_index, cell_size
             )
         )
-        surface_electric_field.append(electric_field[:2, :, :, surface_index])
+        surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
 
     simulate(
         run_simulation,
