@@ -1,5 +1,4 @@
 # ruff: noqa: I001
-import math
 import os
 import time
 
@@ -29,7 +28,7 @@ def reference_solution(x, y, z, time):
     """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
     height = np.broadcast_to(z - sheet_z, np.broadcast(x, y, z).shape)
     permittivity = relative_permittivity * vacuum_permittivity
-    wave_speed = 1 / math.sqrt(vacuum_permeability * permittivity)
+    wave_speed = 1 / np.sqrt(vacuum_permeability * permittivity)
     damping_rate = conductivity / (2 * permittivity)
     arrival_time = np.abs(height) / wave_speed
 
@@ -150,7 +149,7 @@ def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
 
 
 speed_of_light = 299_792_458  # m/s
-vacuum_permeability = 4e-7 * math.pi  # H/m
+vacuum_permeability = 4e-7 * np.pi  # H/m
 vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
 electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
 magnetic_offsets = 0.5 - electric_offsets
@@ -158,9 +157,9 @@ magnetic_offsets = 0.5 - electric_offsets
 # time
 run_time = 1e-4  # s
 # time steps of refinement 1, the fields are compared after each
-time_step_max_for_stability = domain.cell_size / (math.sqrt(3) * speed_of_light)
+time_step_max_for_stability = domain.cell_size / (np.sqrt(3) * speed_of_light)
 print(f"\ntime_step_max_for_stability = {time_step_max_for_stability:.6e}")
-step_count = math.ceil(run_time / (0.99 * time_step_max_for_stability))
+step_count = int(np.ceil(run_time / (0.99 * time_step_max_for_stability)))
 time_step = run_time / step_count  # s
 
 # PML

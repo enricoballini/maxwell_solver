@@ -1,6 +1,5 @@
 # ruff: noqa: I001
 import json
-import math
 import os
 import time
 import warnings
@@ -22,11 +21,11 @@ from utils import interpolation, preprocess
 # top face (PMC face with data), PML on the other five faces.
 
 speed_of_light = 299792458  # m/s
-vacuum_permeability = 4 * math.pi * 1e-7  # H/m
+vacuum_permeability = 4 * np.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = 1
 
-time_step = 0.99 * domain.cell_size / (math.sqrt(3) * speed_of_light)  # s
+time_step = 0.99 * domain.cell_size / (np.sqrt(3) * speed_of_light)  # s
 
 # boundary conditions: the top face z = 0 carries the data
 alpha_max = 1e-8

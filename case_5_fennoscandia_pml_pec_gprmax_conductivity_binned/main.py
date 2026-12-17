@@ -1,5 +1,4 @@
 import json
-import math
 import os
 import time
 
@@ -17,7 +16,7 @@ from gprMax.updates.cuda_updates import CUDAUpdates
 # problem setup and data: ---------------------------------------------------
 
 speed_of_light = 299792458  # m/s
-vacuum_permeability = 4 * math.pi * 1e-7  # H/m
+vacuum_permeability = 4 * np.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 
 # grid
@@ -25,7 +24,7 @@ cell_size = 10e3  # m
 domain_x_length = 2_300_000  # m, between the PML layers
 domain_y_length = 2_600_000  # m
 domain_z_length = 300_000  # m
-time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+time_step = 0.99 * cell_size / (np.sqrt(3) * speed_of_light)  # s
 step_count = 300_000
 
 # PML, graded like case_4: sigma cubic, alpha linear
@@ -168,7 +167,7 @@ def create_scene(source_current):
             sigmamin=0,
             sigmamax=pml_sigma_max_factor
             * (pml_grading_order + 1)
-            / (math.sqrt(vacuum_permeability / vacuum_permittivity) * cell_size),
+            / (np.sqrt(vacuum_permeability / vacuum_permittivity) * cell_size),
         )
     )
     scene.add(

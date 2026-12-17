@@ -1,7 +1,6 @@
 # ruff: noqa: I001
 import functools
 import json
-import math
 import os
 import time
 
@@ -16,12 +15,12 @@ from utils import preprocess
 # The reference current and the reconstruction are described in README.md.
 
 speed_of_light = 299792458  # m/s
-vacuum_permeability = 4 * math.pi * 1e-7  # H/m
+vacuum_permeability = 4 * np.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = 1
 
 # time
-time_step = 0.99 * domain.cell_size / (math.sqrt(3) * speed_of_light)  # s
+time_step = 0.99 * domain.cell_size / (np.sqrt(3) * speed_of_light)  # s
 step_count = 150_000  # half of the time window of case_3
 
 # PML

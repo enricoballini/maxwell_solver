@@ -1,5 +1,4 @@
 # ruff: noqa: I001
-import math
 import os
 import time
 
@@ -31,10 +30,10 @@ def potential(x, y, z):
         + (y - bump_center[1]) ** 2
         + (z - bump_center[2]) ** 2
     )
-    peak_potential = peak_potential_gradient * 2 * bump_radius / math.pi
+    peak_potential = peak_potential_gradient * 2 * bump_radius / np.pi
     return np.where(
         distance < bump_radius,
-        peak_potential * np.cos(math.pi * distance / (2 * bump_radius)) ** 2,
+        peak_potential * np.cos(np.pi * distance / (2 * bump_radius)) ** 2,
         0,
     )
 
@@ -52,13 +51,13 @@ def discrete_gradient(node_values):
 
 
 speed_of_light = 299_792_458  # m/s
-vacuum_permeability = 4e-7 * math.pi  # H/m
+vacuum_permeability = 4e-7 * np.pi  # H/m
 vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
 electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
 
 run_time = 2e-4  # s
-time_step_max_for_stability = domain.cell_size / (math.sqrt(3) * speed_of_light)
-step_count = math.ceil(run_time / (0.99 * time_step_max_for_stability))
+time_step_max_for_stability = domain.cell_size / (np.sqrt(3) * speed_of_light)
+step_count = int(np.ceil(run_time / (0.99 * time_step_max_for_stability)))
 time_step = run_time / step_count  # s
 
 # PML
@@ -119,7 +118,7 @@ def node_positions(offset):
 
 def l2_norm(field):
     """||field||_{L^2} over the physical domain, (component, i, j, k)."""
-    return math.sqrt(domain.cell_size**3) * np.linalg.norm(
+    return np.sqrt(domain.cell_size**3) * np.linalg.norm(
         field[(slice(None), *physical_region)]
     )
 
@@ -224,7 +223,7 @@ def run(run_number, first_run_samples):
         ),
     }
     if distances:
-        results["distances"] = math.sqrt(domain.cell_size**3) * np.array(distances)
+        results["distances"] = np.sqrt(domain.cell_size**3) * np.array(distances)
     return samples, results
 
 
@@ -253,7 +252,7 @@ if __name__ == "__main__":
         print(
             f"t_n - t_1 = {elapsed:.3e} s: ||E2 - E1|| {distances[sample - 1, 0]:.3e}, "
             f"||grad_h phi|| exp(-(t_n - t_1)/tau) "
-            f"{second_results['potential_gradient_norm'] * math.exp(-elapsed / relaxation_time):.3e}, "
+            f"{second_results['potential_gradient_norm'] * np.exp(-elapsed / relaxation_time):.3e}, "
             f"||grad_h phi|| g^(n-1) "
             f"{second_results['potential_gradient_norm'] * decay_per_step ** (sample - 1):.3e}, "
             f"||E1|| {distances[sample - 1, 2]:.3e}, "
