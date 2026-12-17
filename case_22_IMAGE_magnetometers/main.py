@@ -12,7 +12,7 @@ from plot_IMAGE_magnetometer_data import (
     read_station_codes,
     read_station_coordinates,
 )
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import interpolation, preprocess, sources
 
 # problem setup and data: ---------------------------------------------------
@@ -47,7 +47,6 @@ grid_component_columns = (1, 0, 2)
 grid_component_signs = (1, 1, -1)
 interpolation_exponent = 4  # p
 gradient_correction_factor = 1  # nu
-steps_between_progress_prints = 1_000_000  # steps between two progress lines
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -308,18 +307,7 @@ if __name__ == "__main__":
     simulated_station_field = []
     surface_electric_field = []
 
-    def save_output(time_step_idx, electric_field, magnetic_field):
-        simulated_station_field.append(
-            interpolation.sample_stations(
-                magnetic_field,
-                station_positions,
-                ground_surface_z_index,
-                domain.cell_size,
-            )
-        )
-        surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
-
-    time_stepping.run_simulation(
+    simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=create_conductivity(
@@ -329,7 +317,6 @@ if __name__ == "__main__":
         add_sources_hook=sources.do_nothing_hook,
         grid=domain.ground_grid,
         time_step=time_step,
-        step_count=step_count,
         boundary_condition_data_per_face={
             "z_high": interpolation.make_boundary_data(
                 data_step_times, boundary_fields, 0.0, time_step
@@ -340,10 +327,22 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        steps_between_progress_prints=steps_between_progress_prints,
-        steps_between_output_saves=sample_interval,
-        save_output=save_output,
     )
+    for first_step_idx in range(0, step_count, sample_interval):
+        last_step_idx = first_step_idx + sample_interval
+        electric_field, magnetic_field = solver.advance(
+            simulation, first_step_idx, last_step_idx
+        )
+        simulated_station_field.append(
+            interpolation.sample_stations(
+                magnetic_field,
+                station_positions,
+                ground_surface_z_index,
+                domain.cell_size,
+            )
+        )
+        surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
+    solver.delete_simulation(simulation)
     np.savez(
         "results/stations.npz",
         station_codes=station_codes[used],

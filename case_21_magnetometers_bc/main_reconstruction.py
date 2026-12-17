@@ -7,7 +7,7 @@ import domain_reconstruction
 import domain_reference
 import main_reference
 import numpy as np
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import interpolation, preprocess, sources
 
 # The ground alone with the data of the reference run (main_reference.py) on its top face (PMC), PML on the
@@ -102,8 +102,8 @@ if __name__ == "__main__":
     print("boundary condition run: B_x, B_y from the stations", flush=True)
     reconstructed_electric_fields, reconstructed_magnetic_fields = (
         main_reference.simulate(
-            run_simulation=functools.partial(
-                main_reference.run_simulation,
+            create_simulation=functools.partial(
+                main_reference.create_simulation,
                 conductivity=main_reference.create_conductivity(
                     ground_conductivity,
                     main_reference.air_conductivity,
@@ -120,7 +120,6 @@ if __name__ == "__main__":
                 },
             ),
             add_sources_hook=sources.do_nothing_hook,
-            steps_between_progress_prints=main_reference.steps_between_progress_prints,
             storing_interval=storing_interval,
         )
     )

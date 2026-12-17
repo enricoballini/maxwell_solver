@@ -1,4 +1,4 @@
-"""add_sources_hook factories for src.time_stepping.run_simulation."""
+"""add_sources_hook factories for src.solver."""
 
 import numpy as np
 from src import fdtd

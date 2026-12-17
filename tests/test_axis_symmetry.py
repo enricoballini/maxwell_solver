@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import time_stepping  # noqa: E402
+from src import solver  # noqa: E402
 from utils import grid, sources  # noqa: E402
 
 cell_size = 1.0
@@ -34,8 +34,7 @@ def run_line_current(current_axis):
     box_indices[2 * current_axis] = 0
     box_indices[2 * current_axis + 1] = cube_grid.shape[0] - 2
     current_times = (np.arange(step_count) + 0.5) * time_step
-    saved_fields = []
-    time_stepping.run_simulation(
+    simulation = solver.create_simulation(
         vacuum_permeability=1.0,
         vacuum_permittivity=1.0,
         conductivity=(0.0,) * 3,
@@ -48,17 +47,17 @@ def run_line_current(current_axis):
         ),
         grid=cube_grid,
         time_step=time_step,
-        step_count=step_count,
         boundary_condition_data_per_face={},
         alpha_max=1e-8,
         pml_grading_order=3,
         pml_alpha_grading_order=1,
         pml_kappa_max=1,
         pml_sigma_max_factor=0.8,
-        steps_between_progress_prints=step_count,
-        steps_between_output_saves=20,
-        save_output=lambda time_step_idx, E, B: saved_fields.append((E, B)),
     )
+    saved_fields = []
+    for first_step_idx in range(0, step_count, 20):
+        saved_fields.append(solver.advance(simulation, first_step_idx, first_step_idx + 20))
+    solver.delete_simulation(simulation)
     return np.array(saved_fields)  # (output step, E or B, component, i, j, k)
 
 

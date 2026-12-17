@@ -2,7 +2,7 @@ import os
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import preprocess, sources
 
 # physical parameters
@@ -51,17 +51,7 @@ def source_current(x, y, z, time):
 
 
 # output
-steps_between_progress_prints = 2
 steps_between_output_saves = 2
-
-
-def save_output(time_step_idx, E, B):
-    np.savez(
-        f"results/fields_{time_step_idx:06d}.npz",
-        step=time_step_idx,
-        E=E,
-        B=B,
-    )
 
 
 if __name__ == "__main__":
@@ -70,14 +60,12 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
 
     grid = domain.grid
-
     add_sources_hook = sources.make_current_source_hook(source_current, grid, time_step)
-
     conductivity = create_conductivity(grid)
 
     boundary_condition_data_per_face = {}  # no PMC, only PML
 
-    time_stepping.run_simulation(
+    simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
@@ -86,7 +74,6 @@ if __name__ == "__main__":
         #
         grid=grid,
         time_step=time_step,
-        step_count=step_count,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
@@ -94,10 +81,15 @@ if __name__ == "__main__":
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
-        steps_between_progress_prints=steps_between_progress_prints,
-        steps_between_output_saves=steps_between_output_saves,
-        save_output=save_output,
     )
+    for first_step_idx in range(0, step_count, steps_between_output_saves):
+        last_step_idx = first_step_idx + steps_between_output_saves
+        E, B = solver.advance(simulation, first_step_idx, last_step_idx)
+        np.savez(
+            f"results/fields_{last_step_idx:06d}.npz", step=last_step_idx, E=E, B=B
+        )
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+    solver.delete_simulation(simulation)
 
     fdtd.reset_gpu()
     print("Done!")

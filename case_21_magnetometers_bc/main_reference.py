@@ -7,7 +7,7 @@ import time
 import domain_reference  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.interpolate import BSpline
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
@@ -44,7 +44,6 @@ station_seed = 0
 # measurement times: equally spaced, the last one at the end of the time window
 measurement_count = 10  # n_times
 measurement_interval = step_count // measurement_count  # steps
-steps_between_progress_prints = 5000  # steps between two progress lines
 measurement_steps = measurement_interval * np.arange(1, measurement_count + 1)
 measurement_times = measurement_steps * time_step  # s
 duration = step_count * time_step  # s
@@ -188,27 +187,21 @@ def make_sheet_current_hook(shape_currents, amplitude_series, current_sheet_z_in
     return add_sources_hook
 
 
-def simulate(
-    run_simulation,
-    add_sources_hook,
-    steps_between_progress_prints,
-    storing_interval,
-):
-    """One simulation, printing the progress every steps_between_progress_prints steps. Returns E
-    and B stored every storing_interval steps, both of shape (times, 3, *grid_shape).
+def simulate(create_simulation, add_sources_hook, storing_interval):
+    """One simulation, printing the progress at every storing. Returns E and B stored every
+    storing_interval steps, both of shape (times, 3, *grid_shape).
     """
+    simulation = create_simulation(add_sources_hook=add_sources_hook)
     electric_field_samples, magnetic_field_samples = [], []
-
-    def save_output(time_step_idx, electric_field, magnetic_field):
+    for first_step_idx in range(0, step_count, storing_interval):
+        last_step_idx = first_step_idx + storing_interval
+        electric_field, magnetic_field = solver.advance(
+            simulation, first_step_idx, last_step_idx
+        )
         electric_field_samples.append(electric_field)
         magnetic_field_samples.append(magnetic_field)
-
-    run_simulation(
-        add_sources_hook=add_sources_hook,
-        steps_between_progress_prints=steps_between_progress_prints,
-        steps_between_output_saves=storing_interval,
-        save_output=save_output,
-    )
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+    solver.delete_simulation(simulation)
     return np.array(electric_field_samples), np.array(magnetic_field_samples)
 
 
@@ -224,13 +217,12 @@ def choose_station_nodes(station_count, station_seed, grid):
     ) + np.array(grid.domain_start[:2])
 
 
-run_simulation = functools.partial(
-    time_stepping.run_simulation,
+create_simulation = functools.partial(
+    solver.create_simulation,
     vacuum_permeability=vacuum_permeability,
     vacuum_permittivity=vacuum_permittivity,
     relative_permittivity=(relative_permittivity,) * 3,
     time_step=time_step,
-    step_count=step_count,
     alpha_max=alpha_max,
     pml_grading_order=pml_grading_order,
     pml_alpha_grading_order=pml_alpha_grading_order,
@@ -284,8 +276,8 @@ if __name__ == "__main__":
     print("reference run: sheet current, ground below", flush=True)
 
     reference_electric_fields, reference_magnetic_fields = simulate(
-        run_simulation=functools.partial(
-            run_simulation,
+        create_simulation=functools.partial(
+            create_simulation,
             conductivity=create_conductivity(
                 ground_conductivity, air_conductivity, domain_reference.reference_grid
             ),
@@ -299,7 +291,6 @@ if __name__ == "__main__":
             * np.ones(shape_count),
             current_sheet_z_index,
         ),
-        steps_between_progress_prints=steps_between_progress_prints,
         storing_interval=measurement_interval,
     )
     np.save("results/E_reference.npy", reference_electric_fields)

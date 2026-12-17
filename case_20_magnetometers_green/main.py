@@ -8,7 +8,7 @@ import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.interpolate import BSpline
 from scipy.spatial import cKDTree
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
@@ -43,7 +43,6 @@ station_seed = 0
 # measurement times: equally spaced, the last one at the end of the time window
 measurement_count = 10  # n_times
 measurement_interval = step_count // measurement_count  # steps
-steps_between_progress_prints = measurement_interval  # steps between two progress lines
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -205,7 +204,7 @@ def make_sheet_current_hook(shape_currents, amplitude_series, sheet_node):
 
 
 def simulate(
-    run_simulation,
+    create_simulation,
     shape_currents,
     amplitude_series,
     sheet_node,
@@ -215,19 +214,21 @@ def simulate(
 
     Returns E and B at the measurement times, both of shape (times, 3, *grid_shape).
     """
-    electric_field_samples, magnetic_field_samples = [], []
-
-    def save_output(time_step_idx, electric_field, magnetic_field):
-        electric_field_samples.append(electric_field)
-        magnetic_field_samples.append(magnetic_field)
-
-    run_simulation(
+    simulation = create_simulation(
         add_sources_hook=make_sheet_current_hook(
             shape_currents, amplitude_series, sheet_node
-        ),
-        steps_between_output_saves=measurement_interval,
-        save_output=save_output,
+        )
     )
+    electric_field_samples, magnetic_field_samples = [], []
+    for first_step_idx in range(0, step_count, measurement_interval):
+        last_step_idx = first_step_idx + measurement_interval
+        electric_field, magnetic_field = solver.advance(
+            simulation, first_step_idx, last_step_idx
+        )
+        electric_field_samples.append(electric_field)
+        magnetic_field_samples.append(magnetic_field)
+        print(f"step {last_step_idx}/{step_count}", flush=True)
+    solver.delete_simulation(simulation)
     return np.array(electric_field_samples), np.array(magnetic_field_samples)
 
 
@@ -340,8 +341,8 @@ if __name__ == "__main__":
     station_nodes = choose_station_nodes(station_count, station_seed, domain.grid)
     assert shape_count == 3 * station_count  # G is square
 
-    run_simulation = functools.partial(
-        time_stepping.run_simulation,
+    create_simulation = functools.partial(
+        solver.create_simulation,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=create_conductivity(
@@ -350,18 +351,16 @@ if __name__ == "__main__":
         relative_permittivity=(relative_permittivity,) * 3,
         grid=domain.grid,
         time_step=time_step,
-        step_count=step_count,
         boundary_condition_data_per_face={},
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        steps_between_progress_prints=steps_between_progress_prints,
     )
     simulate_sheet_current = functools.partial(
         simulate,
-        run_simulation,
+        create_simulation,
         shape_currents,
         sheet_node=sheet_node,
         measurement_interval=measurement_interval,

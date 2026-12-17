@@ -10,7 +10,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import grid, sources
 
 speed_of_light = 299792458
@@ -78,12 +78,12 @@ def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_so
     fdtd.prepare_time_stepping(simulation)
     for step in range(step_count + 1):
         fdtd.update_magnetic_field(simulation)
-        time_stepping.update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step)
+        solver.update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step)
         keep_fields(simulation, step)
         if step == step_count:
             break
         fdtd.update_electric_field(simulation)
-        time_stepping.update_bc_electric_field(simulation)
+        solver.update_bc_electric_field(simulation)
         add_sources_hook(simulation, step)
     fdtd.delete_simulation(simulation)
 
@@ -156,11 +156,11 @@ def compare_box_with_reference(pmc_faces):
     reference_samples = {}
 
     def keep_reference(simulation, step):
-        magnetic_field = time_stepping.read_vector_field(simulation, "H")
+        magnetic_field = solver.read_vector_field(simulation, "H")
         magnetic_history.append(magnetic_field)
         if step in sample_steps:
             reference_samples[step] = (
-                time_stepping.read_vector_field(simulation, "E")[
+                solver.read_vector_field(simulation, "E")[
                     (slice(None), *box_in_reference)
                 ],
                 magnetic_field[(slice(None), *box_in_reference)],
@@ -195,8 +195,8 @@ def compare_box_with_reference(pmc_faces):
     def keep_box(simulation, step):
         if step in sample_steps:
             box_samples[step] = (
-                time_stepping.read_vector_field(simulation, "E"),
-                time_stepping.read_vector_field(simulation, "H"),
+                solver.read_vector_field(simulation, "E"),
+                solver.read_vector_field(simulation, "H"),
             )
 
     run_box(

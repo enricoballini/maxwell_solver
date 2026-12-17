@@ -4,7 +4,7 @@ import time
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import preprocess, sources
 
 # problem setup and data: ---------------------------------------------------
@@ -41,7 +41,6 @@ gradient_factor = 1.1
 air_conductivity = 0.0  # S/m
 
 # output
-steps_between_progress_prints = 1000  # steps
 steps_between_output_saves = 1000  # steps
 
 
@@ -145,7 +144,7 @@ if __name__ == "__main__":
     )
 
     tic = time.time()
-    time_stepping.run_simulation(
+    simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
@@ -158,17 +157,21 @@ if __name__ == "__main__":
         ),
         grid=domain.grid,
         time_step=time_step,
-        step_count=step_count,
         boundary_condition_data_per_face={},
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        steps_between_progress_prints=steps_between_progress_prints,
-        steps_between_output_saves=steps_between_output_saves,
-        save_output=save_output,
     )
+    for first_step_idx in range(0, step_count, steps_between_output_saves):
+        last_step_idx = first_step_idx + steps_between_output_saves
+        electric_field, magnetic_field = solver.advance(
+            simulation, first_step_idx, last_step_idx
+        )
+        save_output(last_step_idx, electric_field, magnetic_field)
+        print(f"step {last_step_idx}/{step_count}, elapsed {time.time() - tic:.1f} s", flush=True)
+    solver.delete_simulation(simulation)
     print("Elapsed time is %f seconds." % (time.time() - tic))
 
     fdtd.reset_gpu()

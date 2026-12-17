@@ -6,7 +6,7 @@ from functools import partial
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.special import i0e, i1e
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import preprocess, sources
 from utils.grid import Grid
 
@@ -218,10 +218,6 @@ def run_refinement(space_refinement, time_refinement):
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
     electric_field_samples, magnetic_field_samples = [], []
 
-    def save_output(time_step_idx, electric_field, magnetic_field):
-        electric_field_samples.append(electric_field[error_region][:, 0])
-        magnetic_field_samples.append(magnetic_field[error_region][:, 0])
-
     add_sources_hook = sources.make_current_source_hook(
         source_current=partial(source_current, cell_size=refined_cell_size),
         grid=refined_grid,
@@ -240,7 +236,7 @@ def run_refinement(space_refinement, time_refinement):
         vacuum_permittivity,
     )
     tic = time.time()
-    time_stepping.run_simulation(
+    simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=(conductivity,) * 3,
@@ -248,17 +244,21 @@ def run_refinement(space_refinement, time_refinement):
         add_sources_hook=add_sources_hook,
         grid=refined_grid,
         time_step=refined_time_step,
-        step_count=refined_step_count,
         boundary_condition_data_per_face={},
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        steps_between_progress_prints=refined_step_count,
-        steps_between_output_saves=time_refinement,
-        save_output=save_output,
     )
+    for first_step_idx in range(0, refined_step_count, time_refinement):
+        last_step_idx = first_step_idx + time_refinement
+        electric_field, magnetic_field = solver.advance(
+            simulation, first_step_idx, last_step_idx
+        )
+        electric_field_samples.append(electric_field[error_region][:, 0])
+        magnetic_field_samples.append(magnetic_field[error_region][:, 0])
+    solver.delete_simulation(simulation)
     np.savez(
         f"results/run_space{space_refinement}_time{time_refinement}.npz",
         E=electric_field_samples,

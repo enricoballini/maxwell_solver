@@ -5,7 +5,7 @@ from functools import partial
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
-from src import fdtd, time_stepping
+from src import fdtd, solver
 from utils import preprocess, sources
 from utils.grid import Grid
 
@@ -168,7 +168,39 @@ def run(run_number, first_run_samples):
     samples, electric_field_slices, magnetic_field_slices = [], [], []
     distances = []  # ||E2 - E1||, ||B2 - B1||, ||E1||, ||B1||
 
-    def save_output(time_step_idx, electric_field, magnetic_field):
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+    tic = time.time()
+    simulation = solver.create_simulation(
+        vacuum_permeability=vacuum_permeability,
+        vacuum_permittivity=vacuum_permittivity,
+        conductivity=(conductivity,) * 3,
+        relative_permittivity=(relative_permittivity,) * 3,
+        add_sources_hook=add_sources_hook,
+        grid=grid,
+        time_step=time_step,
+        boundary_condition_data_per_face={},
+        alpha_max=alpha_max,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
+    )
+    for first_step_idx in range(step_count):
+        time_step_idx = first_step_idx + 1
+        electric_field, magnetic_field = solver.advance(
+            simulation, first_step_idx, time_step_idx
+        )
         if (time_step_idx - 1) % snapshot_interval == 0:
             np.savez(f"results/fields_run{run_number}_{time_step_idx:04d}.npz", E=electric_field, B=magnetic_field)
         electric_field_slices.append(electric_field[:, slice_node_x])
@@ -187,39 +219,7 @@ def run(run_number, first_run_samples):
                     np.linalg.norm(first_B),
                 ]
             )
-
-    preprocess.check_domain_lengths(
-        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
-        domain.cell_size,
-    )
-    preprocess.check_alpha_max(alpha_max)
-    preprocess.check_time_step(
-        time_step,
-        domain.cell_size,
-        (relative_permittivity,) * 3,
-        vacuum_permeability,
-        vacuum_permittivity,
-    )
-    tic = time.time()
-    time_stepping.run_simulation(
-        vacuum_permeability=vacuum_permeability,
-        vacuum_permittivity=vacuum_permittivity,
-        conductivity=(conductivity,) * 3,
-        relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=add_sources_hook,
-        grid=grid,
-        time_step=time_step,
-        step_count=step_count,
-        boundary_condition_data_per_face={},
-        alpha_max=alpha_max,
-        pml_grading_order=pml_grading_order,
-        pml_alpha_grading_order=pml_alpha_grading_order,
-        pml_kappa_max=pml_kappa_max,
-        pml_sigma_max_factor=pml_sigma_max_factor,
-        steps_between_progress_prints=step_count,
-        steps_between_output_saves=1,
-        save_output=save_output,
-    )
+    solver.delete_simulation(simulation)
     print(
         f"grid {domain.grid_shape}, {step_count} steps, {time.time() - tic:.3e} s",
         flush=True,
