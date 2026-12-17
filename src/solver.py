@@ -21,7 +21,9 @@ class Simulation:
     boundary_condition_data_per_face: dict[
         str, Callable[[int], tuple[np.ndarray, np.ndarray]]
     ]
-    add_sources_hook: Callable[[Any, int], None]
+    source_current: Callable[[np.ndarray, float], np.ndarray] | None
+    source_node_positions: np.ndarray | None
+    add_sources_hook: Callable[[Any, int], None] | None
 
 
 def create_simulation(
@@ -29,7 +31,6 @@ def create_simulation(
     vacuum_permittivity: float,
     conductivity: tuple[NumberOrArray, NumberOrArray, NumberOrArray],
     relative_permittivity: tuple[NumberOrArray, NumberOrArray, NumberOrArray],
-    add_sources_hook: Callable[[Any, int], None],
     #
     grid: Grid,
     time_step: float,
@@ -42,6 +43,9 @@ def create_simulation(
     pml_alpha_grading_order: float,
     pml_kappa_max: float,
     pml_sigma_max_factor: float,
+    #
+    source_current: Callable[[np.ndarray, float], np.ndarray] | None = None,
+    add_sources_hook: Callable[[Any, int], None] | None = None,
 ) -> Simulation:
     """Simulation at step 0: E^0 = 0, H^{1/2} after the first update of H.
 
@@ -49,7 +53,13 @@ def create_simulation(
     advance(simulation, first_step_idx, last_step_idx) does the steps in between and returns the
     fields at last_step_idx; call delete_simulation at the end.
 
-    Sources: add_sources_hook(simulation.handle, n) adds J^{n+1/2} after the E update.
+    Sources, both optional, added after the E update of each step:
+    source_current(position, time) -> J (A/m^2), as one would write it on paper. position
+    (m, from the grid node (0, 0, 0)) is an array (3, ...) with x, y, z along its first axis;
+    J is an array (3, ...), its components along x, y, z at those points. It is evaluated at
+    all the nodes of each component at time (n + 1/2) time_step: J^{n+1/2}.
+    add_sources_hook(simulation.handle, n) adds J^{n+1/2} by itself, with fdtd.add_current_density;
+    it is faster than source_current when the source lives on few nodes (see utils/sources.py).
 
     Grid: utils.grid.Grid, with the cell size, the nodes along each axis and the boundary
     condition of each face, "pml" (adds grid.pml_layer_count node layers) or "pmc" (one layer).
@@ -98,6 +108,10 @@ def create_simulation(
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
+        source_current=source_current,
+        source_node_positions=(
+            None if source_current is None else create_source_node_positions(grid)
+        ),
         add_sources_hook=add_sources_hook,
     )
 
@@ -114,7 +128,10 @@ def advance(
     for step in range(first_step_idx, last_step_idx):
         fdtd.update_electric_field(handle)  # E^{step+1}
         update_bc_electric_field(handle)
-        simulation.add_sources_hook(handle, step)  # J^{step+1/2}
+        if simulation.source_current is not None:
+            add_source_current(simulation, step)  # J^{step+1/2}
+        if simulation.add_sources_hook is not None:
+            simulation.add_sources_hook(handle, step)  # J^{step+1/2}
         if step == last_step_idx - 1:
             previous_H = read_vector_field(handle, "H")  # H^{last_step_idx-1/2}
         fdtd.update_magnetic_field(handle)  # H^{step+3/2}
@@ -129,6 +146,37 @@ def advance(
 
 def delete_simulation(simulation: Simulation):
     fdtd.delete_simulation(simulation.handle)
+
+
+def create_source_node_positions(grid: Grid) -> np.ndarray:
+    """Positions (m) of the nodes of J_x, J_y, J_z: array (component, axis, i, j, k).
+
+    J_x lives half a cell from the node along x, J_y along y, J_z along z.
+    """
+    node_indices = [np.arange(node_count) for node_count in grid.shape]
+    return np.array(
+        [
+            np.meshgrid(
+                *[
+                    grid.cell_size * (indices + shift)
+                    for indices, shift in zip(node_indices, component_shifts)
+                ],
+                indexing="ij",
+            )
+            for component_shifts in 0.5 * np.eye(3)
+        ]
+    )
+
+
+def add_source_current(simulation: Simulation, step: int):
+    """Adds J^{n+1/2} = source_current(position, (n + 1/2) time_step), n = step."""
+    time = (step + 0.5) * simulation.time_step
+    for component, position in enumerate(simulation.source_node_positions):
+        current_density = simulation.source_current(position, time)[component]
+        if current_density.any():
+            fdtd.add_current_density(
+                simulation.handle, "xyz"[component], (0, 0, 0), current_density
+            )
 
 
 def update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step):

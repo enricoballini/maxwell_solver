@@ -7,7 +7,7 @@ import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.special import i0e, i1e
 from src import fdtd, solver
-from utils import preprocess, sources
+from utils import preprocess
 from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
@@ -17,9 +17,10 @@ def sheet_current(time):
     return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
 
 
-def source_current(x, y, z, time, cell_size):
-    """J (A/m^2) at (x, y, z): the sheet as its mean over a dual face of height cell_size."""
-    current_density = np.zeros((3, *np.broadcast(x, y, z).shape))
+def source_current(position, time, cell_size):
+    """J (A/m^2) at position (x, y, z): the sheet as its mean over a dual face of height cell_size."""
+    x, y, z = position
+    current_density = np.zeros((3, *position.shape[1:]))
     current_density[0] = (
         sheet_current(time) / cell_size * (np.abs(z - sheet_z) < cell_size / 2)
     )
@@ -215,11 +216,6 @@ def run_refinement(space_refinement, time_refinement):
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
     electric_field_samples, magnetic_field_samples = [], []
 
-    add_sources_hook = sources.make_current_source_hook(
-        source_current=partial(source_current, cell_size=refined_cell_size),
-        grid=refined_grid,
-        time_step=refined_time_step,
-    )
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         refined_cell_size,
@@ -238,7 +234,6 @@ def run_refinement(space_refinement, time_refinement):
         vacuum_permittivity=vacuum_permittivity,
         conductivity=(conductivity,) * 3,
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=add_sources_hook,
         grid=refined_grid,
         time_step=refined_time_step,
         boundary_condition_data_per_face={},
@@ -247,6 +242,7 @@ def run_refinement(space_refinement, time_refinement):
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
+        source_current=partial(source_current, cell_size=refined_cell_size),
     )
     for first_step_idx in range(0, refined_step_count, time_refinement):
         last_step_idx = first_step_idx + time_refinement

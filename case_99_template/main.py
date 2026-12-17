@@ -3,7 +3,7 @@ import os
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, solver
-from utils import preprocess, sources
+from utils import preprocess
 
 # physical parameters
 speed_of_light = 1.0
@@ -31,10 +31,11 @@ def create_conductivity(grid):
 
 
 # source current
-def source_current(x, y, z, time):
-    """J (A/m^2) at (x, y, z) and time: a Gaussian pulse along x through the domain center."""
+def source_current(position, time):
+    """J (A/m^2) at position (x, y, z) and time: a Gaussian pulse along x through the domain center."""
     current_peak = 1.0
     current_peak_time = 0.5
+    x, y, z = position
     cell_size = domain.cell_size
     domain_center = cell_size * (
         np.array(domain.grid.domain_start) + np.array(domain.grid.domain_shape) / 2
@@ -45,7 +46,7 @@ def source_current(x, y, z, time):
     is_on_line = (np.abs(y - line_y) < cell_size / 2) & (
         np.abs(z - line_z) < cell_size / 2
     )
-    current_density = np.zeros((3, *np.broadcast(x, y, z).shape))
+    current_density = np.zeros((3, *position.shape[1:]))
     current_density[0] = current / cell_size**2 * is_on_line
     return current_density
 
@@ -56,11 +57,11 @@ steps_between_output_saves = 2
 
 if __name__ == "__main__":
     fdtd.reset_gpu()
+
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
     grid = domain.grid
-    add_sources_hook = sources.make_current_source_hook(source_current, grid, time_step)
     conductivity = create_conductivity(grid)
 
     boundary_condition_data_per_face = {}  # no PMC, only PML
@@ -70,7 +71,6 @@ if __name__ == "__main__":
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=add_sources_hook,
         #
         grid=grid,
         time_step=time_step,
@@ -81,6 +81,7 @@ if __name__ == "__main__":
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
+        source_current=source_current,
     )
     for first_step_idx in range(0, step_count, steps_between_output_saves):
         last_step_idx = first_step_idx + steps_between_output_saves
@@ -92,4 +93,5 @@ if __name__ == "__main__":
     solver.delete_simulation(simulation)
 
     fdtd.reset_gpu()
+
     print("Done!")

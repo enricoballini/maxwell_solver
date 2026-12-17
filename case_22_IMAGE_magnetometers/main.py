@@ -13,7 +13,7 @@ from plot_IMAGE_magnetometer_data import (
     read_station_coordinates,
 )
 from src import fdtd, solver
-from utils import interpolation, preprocess, sources
+from utils import interpolation, preprocess
 
 # problem setup and data: ---------------------------------------------------
 # Theory: notes-umea/03_physics.tex, "B data", "Implemented approach: synthetic data before t0".
@@ -314,7 +314,6 @@ if __name__ == "__main__":
             ground_conductivity, air_conductivity, domain.ground_grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=sources.do_nothing_hook,
         grid=domain.ground_grid,
         time_step=time_step,
         boundary_condition_data_per_face={

@@ -6,7 +6,7 @@ from functools import partial
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, solver
-from utils import preprocess, sources
+from utils import preprocess
 from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
@@ -16,9 +16,10 @@ def sheet_current(time):
     return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
 
 
-def source_current(x, y, z, time, cell_size):
-    """J (A/m^2) at (x, y, z): the sheet as its mean over a dual face of height cell_size."""
-    current_density = np.zeros((3, *np.broadcast(x, y, z).shape))
+def source_current(position, time, cell_size):
+    """J (A/m^2) at position (x, y, z): the sheet as its mean over a dual face of height cell_size."""
+    x, y, z = position
+    current_density = np.zeros((3, *position.shape[1:]))
     current_density[0] = (
         sheet_current(time) / cell_size * (np.abs(z - sheet_z) < cell_size / 2)
     )
@@ -144,11 +145,6 @@ def run(run_number, first_run_samples):
         boundary_condition_z_high="pml",
         pml_layer_count=domain.pml_layer_count,
     )
-    current_hook = sources.make_current_source_hook(
-        source_current=partial(source_current, cell_size=domain.cell_size),
-        grid=grid,
-        time_step=time_step,
-    )
     potential_gradient = discrete_gradient(potential(*node_positions((0, 0, 0))))
     # add_current_density does E -= 2 dt / (2 eps0 + sigma dt) J: this J adds grad_h phi to E
     gradient_current = (
@@ -158,7 +154,6 @@ def run(run_number, first_run_samples):
     )
 
     def add_sources_hook(simulation, step):
-        current_hook(simulation, step)
         if run_number == 2 and step == 0:
             for component in range(3):
                 fdtd.add_current_density(
@@ -186,7 +181,6 @@ def run(run_number, first_run_samples):
         vacuum_permittivity=vacuum_permittivity,
         conductivity=(conductivity,) * 3,
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=add_sources_hook,
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face={},
@@ -195,6 +189,8 @@ def run(run_number, first_run_samples):
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
+        source_current=partial(source_current, cell_size=domain.cell_size),
+        add_sources_hook=add_sources_hook,
     )
     for first_step_idx in range(step_count):
         time_step_idx = first_step_idx + 1

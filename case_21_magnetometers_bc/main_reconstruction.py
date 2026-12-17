@@ -8,7 +8,7 @@ import domain_reference
 import main_reference
 import numpy as np
 from src import fdtd, solver
-from utils import interpolation, preprocess, sources
+from utils import interpolation, preprocess
 
 # The ground alone with the data of the reference run (main_reference.py) on its top face (PMC), PML on the
 # other five faces, no source. compare.py then compares it with the reference.
@@ -119,7 +119,7 @@ if __name__ == "__main__":
                     )
                 },
             ),
-            add_sources_hook=sources.do_nothing_hook,
+            add_sources_hook=None,
             storing_interval=storing_interval,
         )
     )

@@ -1,44 +1,7 @@
-"""add_sources_hook factories for src.solver."""
+"""add_sources_hook factories for src.solver.create_simulation."""
 
 import numpy as np
 from src import fdtd
-
-
-def do_nothing_hook(simulation, step):
-    """add_sources_hook of a run without sources."""
-
-
-def make_current_source_hook(source_current, grid, time_step):
-    """add_sources_hook of a current density given as a function of space and time.
-
-    source_current(x, y, z, time) returns J (A/m^2) as an array (3, *shape of x): its
-    components along x, y, z at the points x, y, z (m, from the grid node (0, 0, 0)).
-    The hook adds J^{n+1/2} = J(t = (n + 1/2) time_step) on the nodes of each component.
-    """
-    node_indices = [np.arange(node_count) for node_count in grid.shape]
-    half_cell_shifts = 0.5 * np.eye(3)  # J_x lives half a cell from the node along x, ...
-    positions_per_component = [
-        np.meshgrid(
-            *[
-                grid.cell_size * (indices + shift)
-                for indices, shift in zip(node_indices, component_shifts)
-            ],
-            indexing="ij",
-        )
-        for component_shifts in half_cell_shifts
-    ]
-
-    def add_sources_hook(simulation, step):
-        for component, positions in enumerate(positions_per_component):
-            current_density = source_current(*positions, (step + 0.5) * time_step)[
-                component
-            ]  # J^{n+1/2}
-            if current_density.any():
-                fdtd.add_current_density(
-                    simulation, "xyz"[component], (0, 0, 0), current_density
-                )
-
-    return add_sources_hook
 
 
 def make_box_current_hook(current_axis, box_indices, current_series, cell_size):

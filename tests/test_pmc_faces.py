@@ -84,7 +84,8 @@ def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_so
             break
         fdtd.update_electric_field(simulation)
         solver.update_bc_electric_field(simulation)
-        add_sources_hook(simulation, step)
+        if add_sources_hook is not None:
+            add_sources_hook(simulation, step)
     fdtd.delete_simulation(simulation)
 
 
@@ -206,7 +207,7 @@ def compare_box_with_reference(pmc_faces):
             tuple(array[box_in_reference] for array in axis_materials)
             for axis_materials in materials
         ),
-        sources.do_nothing_hook,
+        None,
         keep_box,
     )
 
