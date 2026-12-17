@@ -58,11 +58,11 @@ def create_materials(grid_shape):
 
 
 def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_sources_hook, keep_fields):
-    """The time loop of run_simulation; keep_fields(simulation, n) sees E^n, H^{n+1/2}."""
-    simulation = fdtd.create_simulation()
-    fdtd.set_vacuum(simulation, vacuum_permeability, vacuum_permittivity)
+    """The time loop of run_simulation; keep_fields(gpu_solver_pointer, n) sees E^n, H^{n+1/2}."""
+    gpu_solver_pointer = fdtd.create_simulation()
+    fdtd.set_vacuum(gpu_solver_pointer, vacuum_permeability, vacuum_permittivity)
     fdtd.set_pml(
-        simulation,
+        gpu_solver_pointer,
         layer_count=simulation_grid.pml_layer_count,
         alpha_max=1e-8,
         grading_order=3,
@@ -70,23 +70,23 @@ def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_so
         kappa_max=1,
         sigma_max_factor=0.8,
     )
-    fdtd.set_boundary_conditions(simulation, simulation_grid.boundary_condition_per_face)
-    fdtd.set_grid(simulation, cell_size, time_step, simulation_grid.shape)
+    fdtd.set_boundary_conditions(gpu_solver_pointer, simulation_grid.boundary_condition_per_face)
+    fdtd.set_grid(gpu_solver_pointer, cell_size, time_step, simulation_grid.shape)
     for axis, conductivity, relative_permittivity in zip("xyz", *materials):
-        fdtd.set_conductivity(simulation, axis, conductivity)
-        fdtd.set_relative_permittivity(simulation, axis, relative_permittivity)
-    fdtd.prepare_time_stepping(simulation)
+        fdtd.set_conductivity(gpu_solver_pointer, axis, conductivity)
+        fdtd.set_relative_permittivity(gpu_solver_pointer, axis, relative_permittivity)
+    fdtd.prepare_time_stepping(gpu_solver_pointer)
     for step in range(step_count + 1):
-        fdtd.update_magnetic_field(simulation)
-        solver.update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step)
-        keep_fields(simulation, step)
+        fdtd.update_magnetic_field(gpu_solver_pointer)
+        solver.update_bc_magnetic_field(gpu_solver_pointer, boundary_condition_data_per_face, step)
+        keep_fields(gpu_solver_pointer, step)
         if step == step_count:
             break
-        fdtd.update_electric_field(simulation)
-        solver.update_bc_electric_field(simulation)
+        fdtd.update_electric_field(gpu_solver_pointer)
+        solver.update_bc_electric_field(gpu_solver_pointer)
         if add_sources_hook is not None:
-            add_sources_hook(simulation, step)
-    fdtd.delete_simulation(simulation)
+            add_sources_hook(gpu_solver_pointer, step)
+    fdtd.delete_simulation(gpu_solver_pointer)
 
 
 def create_source_hook(position, current_axis, pulse):
@@ -96,9 +96,9 @@ def create_source_hook(position, current_axis, pulse):
     shape = [1, 1, 1]
     shape[current_axis] = source_length
 
-    def add_sources_hook(simulation, step):
+    def add_sources_hook(gpu_solver_pointer, step):
         fdtd.add_current_density(
-            simulation,
+            gpu_solver_pointer,
             "xyz"[current_axis],
             first_node,
             np.full(shape, pulse[step] / cell_size**2),
@@ -156,12 +156,12 @@ def compare_box_with_reference(pmc_faces):
     magnetic_history = []  # H^{n+1/2} of every step of the reference
     reference_samples = {}
 
-    def keep_reference(simulation, step):
-        magnetic_field = solver.read_vector_field(simulation, "H")
+    def keep_reference(gpu_solver_pointer, step):
+        magnetic_field = solver.read_vector_field(gpu_solver_pointer, "H")
         magnetic_history.append(magnetic_field)
         if step in sample_steps:
             reference_samples[step] = (
-                solver.read_vector_field(simulation, "E")[
+                solver.read_vector_field(gpu_solver_pointer, "E")[
                     (slice(None), *box_in_reference)
                 ],
                 magnetic_field[(slice(None), *box_in_reference)],
@@ -193,11 +193,11 @@ def compare_box_with_reference(pmc_faces):
 
     box_samples = {}
 
-    def keep_box(simulation, step):
+    def keep_box(gpu_solver_pointer, step):
         if step in sample_steps:
             box_samples[step] = (
-                solver.read_vector_field(simulation, "E"),
-                solver.read_vector_field(simulation, "H"),
+                solver.read_vector_field(gpu_solver_pointer, "E"),
+                solver.read_vector_field(gpu_solver_pointer, "H"),
             )
 
     run_box(

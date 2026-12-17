@@ -14,9 +14,9 @@ def make_box_current_hook(current_axis, box_indices, current_series, cell_size):
     first_node = box_indices[::2]
     box_shape = np.subtract(box_indices[1::2], first_node) + 1
 
-    def add_sources_hook(simulation, step):
+    def add_sources_hook(gpu_solver_pointer, step):
         fdtd.add_current_density(
-            simulation,
+            gpu_solver_pointer,
             current_axis,
             first_node,
             np.full(box_shape, current_series[step] / cell_size**2),  # J^{n+1/2}

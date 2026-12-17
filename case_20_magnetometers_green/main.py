@@ -191,10 +191,10 @@ def make_sheet_current_hook(shape_currents, amplitude_series, sheet_node):
     k = sheet_node; shape_currents = (r_a on the Ex edges, r_a on the Ey edges).
     """
 
-    def add_sources_hook(simulation, step):
+    def add_sources_hook(gpu_solver_pointer, step):
         for axis, shape_current in zip("xy", shape_currents):
             fdtd.add_current_density(
-                simulation,
+                gpu_solver_pointer,
                 axis,
                 (0, 0, sheet_node),
                 np.tensordot(amplitude_series[step], shape_current, 1)[:, :, None],

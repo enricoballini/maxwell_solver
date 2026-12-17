@@ -26,10 +26,10 @@ eps[:, :, :8] = 4.0
 i0, i1, j0, k0 = 5, 20, 12, 12
 source = 100e3 * np.exp(-(((np.arange(timeSteps) - 30) / 10) ** 2))
 
-simulation = fdtd.create_simulation()
-fdtd.set_vacuum(simulation, mu0, eps0)
+gpu_solver_pointer = fdtd.create_simulation()
+fdtd.set_vacuum(gpu_solver_pointer, mu0, eps0)
 fdtd.set_pml(
-    simulation,
+    gpu_solver_pointer,
     layer_count=10,
     alpha_max=1e-8,
     grading_order=3,
@@ -37,16 +37,16 @@ fdtd.set_pml(
     kappa_max=1,
     sigma_max_factor=0.8,
 )
-fdtd.set_boundary_conditions(simulation, {name: "pml" for name in fdtd.face_names})
-fdtd.set_grid(simulation, delX, delT, (Nx, Ny, Nz))
+fdtd.set_boundary_conditions(gpu_solver_pointer, {name: "pml" for name in fdtd.face_names})
+fdtd.set_grid(gpu_solver_pointer, delX, delT, (Nx, Ny, Nz))
 for axis in "xyz":
-    fdtd.set_conductivity(simulation, axis, sigma)
-    fdtd.set_relative_permittivity(simulation, axis, eps)
-fdtd.prepare_time_stepping(simulation)
+    fdtd.set_conductivity(gpu_solver_pointer, axis, sigma)
+    fdtd.set_relative_permittivity(gpu_solver_pointer, axis, eps)
+fdtd.prepare_time_stepping(gpu_solver_pointer)
 
 
 def read(field_name):
-    return fdtd.read_field(simulation, field_name).astype(np.float64)
+    return fdtd.read_field(gpu_solver_pointer, field_name).astype(np.float64)
 
 
 def divergence_at_cell(Fx, Fy, Fz, i, j, k):
@@ -96,13 +96,13 @@ W, loss, work = [], [], []
 for n in range(timeSteps):
     Ex_old, Ey_old, Ez_old = read("Ex"), read("Ey"), read("Ez")  # E^n
     Hx_old, Hy_old, Hz_old = read("Hx"), read("Hy"), read("Hz")  # H^{n-1/2}
-    fdtd.update_magnetic_field(simulation)
+    fdtd.update_magnetic_field(gpu_solver_pointer)
     Hx_new, Hy_new, Hz_new = read("Hx"), read("Hy"), read("Hz")  # H^{n+1/2}
-    fdtd.update_electric_field(simulation)
+    fdtd.update_electric_field(gpu_solver_pointer)
     Jx_source = np.zeros((Nx, Ny, Nz))
     Jx_source[i0 : i1 + 1, j0, k0] = source[n] / delX**2
     fdtd.add_current_density(
-        simulation, "x", (i0, j0, k0), Jx_source[i0 : i1 + 1, j0 : j0 + 1, k0 : k0 + 1]
+        gpu_solver_pointer, "x", (i0, j0, k0), Jx_source[i0 : i1 + 1, j0 : j0 + 1, k0 : k0 + 1]
     )
     Ex_new, Ey_new, Ez_new = read("Ex"), read("Ey"), read("Ez")  # E^{n+1}
 
@@ -125,7 +125,7 @@ for n in range(timeSteps):
     loss.append(delT * delX**3 * np.sum(sigma * (Ex_mean**2 + Ey_mean**2 + Ez_mean**2)))
     work.append(delT * delX**3 * np.sum(Jx_source * Ex_mean))
 
-fdtd.delete_simulation(simulation)
+fdtd.delete_simulation(gpu_solver_pointer)
 
 energy = [
     (W[n + 1] - W[n] + loss[n] + work[n], abs(W[n + 1]) + abs(W[n]) + abs(loss[n]) + abs(work[n]))

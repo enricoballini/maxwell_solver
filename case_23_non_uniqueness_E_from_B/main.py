@@ -153,11 +153,11 @@ def run(run_number, first_run_samples):
         / (2 * time_step)
     )
 
-    def add_sources_hook(simulation, step):
+    def add_sources_hook(gpu_solver_pointer, step):
         if run_number == 2 and step == 0:
             for component in range(3):
                 fdtd.add_current_density(
-                    simulation, "xyz"[component], (0, 0, 0), gradient_current[component]
+                    gpu_solver_pointer, "xyz"[component], (0, 0, 0), gradient_current[component]
                 )
 
     samples, electric_field_slices, magnetic_field_slices = [], [], []

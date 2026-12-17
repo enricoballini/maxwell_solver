@@ -76,18 +76,18 @@ def create_simulation():
     return _library.create_simulation()
 
 
-def delete_simulation(simulation):
-    _library.delete_simulation(simulation)
+def delete_simulation(gpu_solver_pointer):
+    _library.delete_simulation(gpu_solver_pointer)
 
 
-def set_vacuum(simulation, vacuum_permeability, vacuum_permittivity):
+def set_vacuum(gpu_solver_pointer, vacuum_permeability, vacuum_permittivity):
     _library.set_vacuum(
-        simulation, float(vacuum_permeability), float(vacuum_permittivity)
+        gpu_solver_pointer, float(vacuum_permeability), float(vacuum_permittivity)
     )
 
 
 def set_pml(
-    simulation,
+    gpu_solver_pointer,
     layer_count,
     alpha_max,
     grading_order,
@@ -96,7 +96,7 @@ def set_pml(
     sigma_max_factor,
 ):
     _library.set_pml(
-        simulation,
+        gpu_solver_pointer,
         int(layer_count),
         float(alpha_max),
         float(grading_order),
@@ -106,7 +106,7 @@ def set_pml(
     )
 
 
-def set_boundary_conditions(simulation, boundary_condition_per_face):
+def set_boundary_conditions(gpu_solver_pointer, boundary_condition_per_face):
     """boundary_condition_per_face: dict from every name of face_names to "pml" or "pmc".
 
     The domain is a box. A "pml" face has the PML layers of set_pml; the outermost node layer is a
@@ -116,65 +116,65 @@ def set_boundary_conditions(simulation, boundary_condition_per_face):
     if set(boundary_condition_per_face) != set(face_names):
         raise ValueError(f"boundary_condition_per_face: one type for each of {face_names}")
     _library.set_boundary_conditions(
-        simulation,
+        gpu_solver_pointer,
         np.array(
             [_face_type_codes[boundary_condition_per_face[name]] for name in face_names], dtype=np.int32
         ),
     )
 
 
-def set_grid(simulation, cell_size, time_step, node_counts):
+def set_grid(gpu_solver_pointer, cell_size, time_step, node_counts):
     _library.set_grid(
-        simulation,
+        gpu_solver_pointer,
         float(cell_size),
         float(time_step),
         *(int(count) for count in node_counts),
     )
 
 
-def set_conductivity(simulation, axis, conductivity):
+def set_conductivity(gpu_solver_pointer, axis, conductivity):
     _library.set_conductivity(
-        simulation, _axis_indices[axis], _on_grid(simulation, conductivity)
+        gpu_solver_pointer, _axis_indices[axis], _on_grid(gpu_solver_pointer, conductivity)
     )
 
 
-def set_relative_permittivity(simulation, axis, relative_permittivity):
+def set_relative_permittivity(gpu_solver_pointer, axis, relative_permittivity):
     _library.set_relative_permittivity(
-        simulation, _axis_indices[axis], _on_grid(simulation, relative_permittivity)
+        gpu_solver_pointer, _axis_indices[axis], _on_grid(gpu_solver_pointer, relative_permittivity)
     )
 
 
-def prepare_time_stepping(simulation):
-    _library.prepare_time_stepping(simulation)
+def prepare_time_stepping(gpu_solver_pointer):
+    _library.prepare_time_stepping(gpu_solver_pointer)
 
 
-def update_magnetic_field(simulation):
-    _library.update_magnetic_field(simulation)
+def update_magnetic_field(gpu_solver_pointer):
+    _library.update_magnetic_field(gpu_solver_pointer)
 
 
-def add_pml_correction_to_magnetic_field(simulation):
-    _library.add_pml_correction_to_magnetic_field(simulation)
+def add_pml_correction_to_magnetic_field(gpu_solver_pointer):
+    _library.add_pml_correction_to_magnetic_field(gpu_solver_pointer)
 
 
-def update_electric_field(simulation):
-    _library.update_electric_field(simulation)
+def update_electric_field(gpu_solver_pointer):
+    _library.update_electric_field(gpu_solver_pointer)
 
 
-def add_pml_correction_to_electric_field(simulation):
-    _library.add_pml_correction_to_electric_field(simulation)
+def add_pml_correction_to_electric_field(gpu_solver_pointer):
+    _library.add_pml_correction_to_electric_field(gpu_solver_pointer)
 
 
-def add_current_density(simulation, axis, first_node, current_density):
+def add_current_density(gpu_solver_pointer, axis, first_node, current_density):
     current_density = np.asfortranarray(current_density, dtype=np.float32)
     if current_density.ndim != 3 or any(
         first < 0 or first + count > node_count
         for first, count, node_count in zip(
-            first_node, current_density.shape, _node_counts(simulation)
+            first_node, current_density.shape, _node_counts(gpu_solver_pointer)
         )
     ):
         raise ValueError("current_density: a 3D box of nodes inside the grid")
     _library.add_current_density(
-        simulation,
+        gpu_solver_pointer,
         _axis_indices[axis],
         *(int(index) for index in first_node),
         *current_density.shape,
@@ -182,12 +182,12 @@ def add_current_density(simulation, axis, first_node, current_density):
     )
 
 
-def set_tangential_magnetic_field(simulation, face, first_component, second_component):
+def set_tangential_magnetic_field(gpu_solver_pointer, face, first_component, second_component):
     """Data H (A/m) at t_{n+1/2} on the PMC face face (a name of face_names), after the update of H of
     step n. The components are H along the two other axes in increasing order (Hy, Hz for an x face;
     Hx, Hz for a y face; Hx, Hy for a z face), each one value per node of the plane of the face."""
     face_index = face_names.index(face)
-    node_counts = _node_counts(simulation)
+    node_counts = _node_counts(gpu_solver_pointer)
     plane_shape = tuple(
         count for axis, count in enumerate(node_counts) if axis != face_index // 2
     )
@@ -199,12 +199,12 @@ def set_tangential_magnetic_field(simulation, face, first_component, second_comp
         raise ValueError(
             f"set_tangential_magnetic_field: arrays of shape {plane_shape}"
         )
-    _library.set_tangential_magnetic_field(simulation, face_index, *components)
+    _library.set_tangential_magnetic_field(gpu_solver_pointer, face_index, *components)
 
 
-def read_field(simulation, field_name):
-    field = np.empty(_node_counts(simulation), dtype=np.float32, order="F")
-    _library.copy_field_to_host(simulation, _field_indices[field_name], field)
+def read_field(gpu_solver_pointer, field_name):
+    field = np.empty(_node_counts(gpu_solver_pointer), dtype=np.float32, order="F")
+    _library.copy_field_to_host(gpu_solver_pointer, _field_indices[field_name], field)
     return field
 
 
@@ -212,11 +212,11 @@ def reset_gpu():
     _library.reset_gpu()
 
 
-def _node_counts(simulation):
-    return tuple(_library.node_count_along(simulation, axis) for axis in range(3))
+def _node_counts(gpu_solver_pointer):
+    return tuple(_library.node_count_along(gpu_solver_pointer, axis) for axis in range(3))
 
 
-def _on_grid(simulation, values):
+def _on_grid(gpu_solver_pointer, values):
     return np.asfortranarray(
-        np.broadcast_to(values, _node_counts(simulation)), dtype=np.float32
+        np.broadcast_to(values, _node_counts(gpu_solver_pointer)), dtype=np.float32
     )
