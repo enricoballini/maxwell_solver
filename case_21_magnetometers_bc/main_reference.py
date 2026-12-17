@@ -1,16 +1,15 @@
+# ruff: noqa: I001
 import functools
 import json
 import math
 import os
-import sys
 import time
 
+import domain_reference  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.interpolate import BSpline
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping
-from utils import grid, preprocess
+from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
 # The method of case_22 with synthetic magnetometers. This file sets up the problem and runs the reference: a
@@ -23,31 +22,15 @@ vacuum_permeability = 4 * math.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = 1
 
-# grid: window of the ground model and of the domain, centred on the projection center
-cell_size = 10_000  # m
-domain_x_length = 600_000  # m, between the boundary layers
-domain_y_length = 600_000  # m
-domain_z_length = 300_000  # m, reference run: the ground and the air above it
-time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+time_step = 0.99 * domain_reference.cell_size / (math.sqrt(3) * speed_of_light)  # s
 step_count = 150_000  # half of the time window of case_3
 
 # boundary conditions: PML on every face of the reference run
-pml_size = 10  # node layers outside the domain on every PML face, along its normal
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-
-reference_grid = grid.Grid(
-    cell_size,
-    domain_shape=tuple(
-        round(length / cell_size)
-        for length in (domain_x_length, domain_y_length, domain_z_length)
-    ),
-    face_types={face: "pml" for face in fdtd.face_names},
-    pml_layer_count=pml_size,
-)
 
 # reference current: a sheet at the height z0
 sheet_height = 100_000  # m above the ground, z0
@@ -258,12 +241,12 @@ def choose_station_nodes(station_count, station_seed, grid):
 
 run_simulation = functools.partial(
     time_stepping.run_simulation,
-    cell_size=cell_size,
+    cell_size=domain_reference.cell_size,
     time_step=time_step,
     vacuum_permeability=vacuum_permeability,
     vacuum_permittivity=vacuum_permittivity,
     step_count=step_count,
-    pml_layer_count=pml_size,
+    pml_layer_count=domain_reference.pml_size,
     alpha_max=alpha_max,
     first_ex_edge_with_pml_memory=0,
     pml_grading_order=pml_grading_order,
@@ -289,16 +272,18 @@ if __name__ == "__main__":
 
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
-        reference_grid,
+        domain_reference.reference_grid,
         projection_center_latitude,
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
     )
-    surface_index = reference_grid.domain_start[2] + ground_conductivity.shape[2]  # k_g
-    sheet_node = surface_index + round(sheet_height / cell_size)
+    surface_index = (
+        domain_reference.reference_grid.domain_start[2] + ground_conductivity.shape[2]
+    )  # k_g
+    sheet_node = surface_index + round(sheet_height / domain_reference.cell_size)
     shape_currents = create_shape_currents(
-        spline_count_x, spline_count_y, reference_grid
+        spline_count_x, spline_count_y, domain_reference.reference_grid
     )
     source_times = (np.arange(step_count) + 0.5) * time_step  # s, t_{n+1/2}
 
@@ -307,12 +292,16 @@ if __name__ == "__main__":
     reference_electric_fields, reference_magnetic_fields = simulate_with_sources(
         functools.partial(
             run_simulation,
-            grid_shape=reference_grid.shape,
-            domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-            conductivity=create_conductivity(
-                ground_conductivity, air_conductivity, reference_grid
+            grid_shape=domain_reference.reference_grid.shape,
+            domain_lengths=(
+                domain_reference.domain_x_length,
+                domain_reference.domain_y_length,
+                domain_reference.domain_z_length,
             ),
-            face_types=reference_grid.face_types,
+            conductivity=create_conductivity(
+                ground_conductivity, air_conductivity, domain_reference.reference_grid
+            ),
+            face_types=domain_reference.reference_grid.face_types,
             face_data={},
         ),
         make_sheet_current_hook(

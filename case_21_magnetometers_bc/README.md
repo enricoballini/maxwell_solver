@@ -6,8 +6,8 @@ $\mathbf E$ and $\mathbf B$ on the ground? Here the magnetometers are synthetic,
 answer is known; case_22 is the same method with the IMAGE data.
 
 Theory: `notes-umea/03_physics.tex`, "B data", "Implemented approach: synthetic data before $t_0$".
-The problem and the reference run are in `main_reference.py`, the reconstruction in `main_reconstruction.py`; every
-parameter is at the top of one of them.
+The grid of each run is in `domain_reference.py` and `domain_reconstruction.py`; the problem and the reference run
+are in `main_reference.py`, the reconstruction in `main_reconstruction.py`.
 
 ## Same problem as case_20
 

@@ -3,36 +3,20 @@ import functools
 import os
 import time
 
+import domain_reconstruction
+import domain_reference
 import main_reference
 import numpy as np
 from src import fdtd, time_stepping
-from utils import grid, interpolation
+from utils import interpolation
 
 # The ground alone with the data of the reference run (main_reference.py) on its top face (PMC), PML on the
 # other five faces, no source; then the comparison with the reference in the ground.
 
-ground_domain_z_length = 70_000  # m, the six ground layers and the surface plane
 interpolation_exponent = 4  # p
 gradient_correction_factor = 1  # nu
 ramp_start_time = (
     0.0  # s, quiet start: B = 0 until here, linear ramp to the first measurement
-)
-
-ground_grid = grid.Grid(
-    main_reference.cell_size,
-    domain_shape=(
-        *main_reference.reference_grid.domain_shape[:2],
-        round(ground_domain_z_length / main_reference.cell_size),
-    ),
-    face_types={
-        "x_low": "pml",
-        "x_high": "pml",
-        "y_low": "pml",
-        "y_high": "pml",
-        "z_low": "pml",
-        "z_high": "pmc",
-    },
-    pml_layer_count=main_reference.pml_size,
 )
 
 
@@ -71,24 +55,29 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     tic = time.time()
 
+    reference_grid = domain_reference.reference_grid
+    ground_grid = domain_reconstruction.ground_grid
+
     ground_conductivity = main_reference.create_ground_conductivity(
         main_reference.conductivity_file,
-        main_reference.reference_grid,
+        reference_grid,
         main_reference.projection_center_latitude,
         main_reference.projection_center_longitude,
         main_reference.projection_scale_factor,
         main_reference.earth_radius,
     )
-    surface_index = (
-        main_reference.reference_grid.domain_start[2] + ground_conductivity.shape[2]
-    )  # k_g
+    surface_index = reference_grid.domain_start[2] + ground_conductivity.shape[2]  # k_g
+    # the same window and PML as the reference run
+    assert ground_grid.cell_size == reference_grid.cell_size
+    assert ground_grid.shape[:2] == reference_grid.shape[:2]
+    assert ground_grid.pml_layer_count == reference_grid.pml_layer_count
     assert surface_index == ground_grid.shape[2] - 2  # the wall of the top face
     station_nodes = main_reference.choose_station_nodes(
         main_reference.station_count,
         main_reference.station_seed,
-        main_reference.reference_grid,
+        reference_grid,
     )
-    station_positions = main_reference.cell_size * (
+    station_positions = domain_reconstruction.cell_size * (
         station_nodes + 0.5
     )  # m from the node (0, 0)
 
@@ -105,7 +94,7 @@ if __name__ == "__main__":
                 magnetic_field,
                 station_positions,
                 surface_index,
-                main_reference.cell_size,
+                domain_reconstruction.cell_size,
             )
             for magnetic_field in reference_magnetic_fields
         ]
@@ -114,7 +103,7 @@ if __name__ == "__main__":
         data,
         station_positions,
         ground_grid.shape[:2],
-        main_reference.cell_size,
+        domain_reconstruction.cell_size,
         interpolation_exponent,
         gradient_correction_factor,
         main_reference.vacuum_permeability,
@@ -127,12 +116,14 @@ if __name__ == "__main__":
                 main_reference.run_simulation,
                 grid_shape=ground_grid.shape,
                 domain_lengths=(
-                    main_reference.domain_x_length,
-                    main_reference.domain_y_length,
-                    ground_domain_z_length,
+                    domain_reconstruction.domain_x_length,
+                    domain_reconstruction.domain_y_length,
+                    domain_reconstruction.domain_z_length,
                 ),
                 conductivity=main_reference.create_conductivity(
-                    ground_conductivity, main_reference.air_conductivity, ground_grid
+                    ground_conductivity,
+                    main_reference.air_conductivity,
+                    ground_grid,
                 ),
                 face_types=ground_grid.face_types,
                 face_data={
@@ -158,7 +149,7 @@ if __name__ == "__main__":
                 magnetic_field,
                 station_positions,
                 surface_index,
-                main_reference.cell_size,
+                domain_reconstruction.cell_size,
             )
             for magnetic_field in reconstructed_magnetic_fields
         ]

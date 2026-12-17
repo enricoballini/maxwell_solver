@@ -5,6 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import BoundaryNorm
 
+import domain_reconstruction
+import domain_reference
 import main_reconstruction
 import main_reference
 from utils import station_figures
@@ -22,22 +24,22 @@ reconstructed = np.load("results/reconstructed.npz")
 stations = np.load("results/stations.npz")
 measurement_times = stations["data_times"]
 surface_index = (
-    main_reference.reference_grid.domain_start[2]
+    domain_reference.reference_grid.domain_start[2]
     + main_reference.create_ground_conductivity(
         main_reference.conductivity_file,
-        main_reference.reference_grid,
+        domain_reference.reference_grid,
         main_reference.projection_center_latitude,
         main_reference.projection_center_longitude,
         main_reference.projection_scale_factor,
         main_reference.earth_radius,
     ).shape[2]
 )
-physical = main_reference.reference_grid.domain_nodes[:2]
-domain_start = np.array(main_reference.reference_grid.domain_start[:2])
+physical = domain_reference.reference_grid.domain_nodes[:2]
+domain_start = np.array(domain_reference.reference_grid.domain_start[:2])
 station_km = (
-    stations["station_positions"] - main_reference.cell_size * domain_start
+    stations["station_positions"] - domain_reference.cell_size * domain_start
 ) / 1e3  # from the first node of the physical domain
-cell_km = main_reference.cell_size / 1e3
+cell_km = domain_reference.cell_size / 1e3
 
 
 def horizontal_electric_field(run, time_index):
@@ -57,9 +59,9 @@ def show_map(axes, values, value_range, title, colorbar_label):
     edges = np.linspace(*value_range, color_bin_count + 1)
     extent_km = (
         0,
-        main_reference.domain_x_length / 1e3,
+        domain_reference.domain_x_length / 1e3,
         0,
-        main_reference.domain_y_length / 1e3,
+        domain_reference.domain_y_length / 1e3,
     )
     image = axes.imshow(
         values.T,
@@ -120,7 +122,7 @@ figure, axes = plt.subplots(figsize=(4.5, 3))
 for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
     reconstructed_values, reference_values = (
         main_reconstruction.ground_values(
-            fields[name], surface_index, name, main_reconstruction.ground_grid
+            fields[name], surface_index, name, domain_reconstruction.ground_grid
         )
         for fields in (reconstructed, reference)
     )

@@ -2,8 +2,9 @@
 import glob
 import os
 
+import domain_reference  # puts the folder of src and utils on the path
 import main_reconstruction
-import main_reference  # puts the folder of utils on the path
+import main_reference
 import numpy as np
 from utils import interpolation, preprocess, vtk_files
 
@@ -40,23 +41,23 @@ for old_file in (
 
 ground_conductivity = main_reference.create_ground_conductivity(
     main_reference.conductivity_file,
-    main_reference.reference_grid,
+    domain_reference.reference_grid,
     main_reference.projection_center_latitude,
     main_reference.projection_center_longitude,
     main_reference.projection_scale_factor,
     main_reference.earth_radius,
 )
-cell_km = main_reference.cell_size / 1e3
+cell_km = domain_reference.cell_size / 1e3
 spacing_km = (cell_km, cell_km, cell_km)
-domain_start = main_reference.reference_grid.domain_start
+domain_start = domain_reference.reference_grid.domain_start
 surface_index = domain_start[2] + ground_conductivity.shape[2]
 sheet_node = surface_index + round(
-    main_reference.sheet_height / main_reference.cell_size
+    main_reference.sheet_height / domain_reference.cell_size
 )
-domain_shape = main_reference.reference_grid.domain_shape
-extended_shape = main_reference.reference_grid.shape
+domain_shape = domain_reference.reference_grid.domain_shape
+extended_shape = domain_reference.reference_grid.shape
 in_pml = np.ones(extended_shape)
-in_pml[main_reference.reference_grid.domain_nodes] = 0
+in_pml[domain_reference.reference_grid.domain_nodes] = 0
 
 
 def position_km(index_x, index_y, index_z):
@@ -177,7 +178,8 @@ def write_current_series(name, amplitudes, shape_currents, times):
     time_steps = []
     for time_index, (time, shape_amplitudes) in enumerate(zip(times, amplitudes)):
         current_x, current_y = (
-            main_reference.cell_size * np.tensordot(shape_amplitudes, shape_current, 1)
+            domain_reference.cell_size
+            * np.tensordot(shape_amplitudes, shape_current, 1)
             for shape_current in shape_currents
         )
         # mean of the two edges of the component next to the node
@@ -256,7 +258,9 @@ vtk_files.write_polylines(
 )
 
 conductivity = main_reference.create_conductivity(
-    ground_conductivity, main_reference.air_conductivity, main_reference.reference_grid
+    ground_conductivity,
+    main_reference.air_conductivity,
+    domain_reference.reference_grid,
 )
 vtk_files.write_image_data(
     "results/paraview/sigma.vti",
@@ -286,7 +290,7 @@ vtk_files.write_polylines("results/paraview/stations.vtp", station_crosses)
 shape_currents = main_reference.create_shape_currents(
     main_reference.spline_count_x,
     main_reference.spline_count_y,
-    main_reference.reference_grid,
+    domain_reference.reference_grid,
 )
 write_current_series(
     "reference_current", stations["reference_amplitudes"], shape_currents, times
@@ -310,7 +314,7 @@ boundary_fields = (
         stations["data_field"],
         stations["station_positions"],
         extended_shape[:2],
-        main_reference.cell_size,
+        domain_reference.cell_size,
         main_reconstruction.interpolation_exponent,
         main_reconstruction.gradient_correction_factor,
         main_reference.vacuum_permeability,
