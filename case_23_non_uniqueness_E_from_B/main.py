@@ -1,12 +1,12 @@
+# ruff: noqa: I001
 import math
 import os
-import sys
 import time
 
+import domain  # puts the folder of src and utils on the path
 import numpy as np
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping
+from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
 
@@ -46,13 +46,9 @@ def discrete_gradient(node_values):
         edges_before_far_face = [slice(None)] * 3
         edges_before_far_face[axis] = slice(0, -1)
         gradient[(axis, *edges_before_far_face)] = (
-            np.diff(node_values, axis=axis) / cell_size
+            np.diff(node_values, axis=axis) / domain.cell_size
         )
     return gradient
-
-
-def node_index(position):
-    return round(position / cell_size)
 
 
 speed_of_light = 299_792_458  # m/s
@@ -60,34 +56,21 @@ vacuum_permeability = 4e-7 * math.pi  # H/m
 vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
 electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
 
-cell_size = 2_000  # m # same cell size in each direction x,y,z
 run_time = 2e-4  # s
-time_step_max_for_stability = cell_size / (math.sqrt(3) * speed_of_light)
+time_step_max_for_stability = domain.cell_size / (math.sqrt(3) * speed_of_light)
 step_count = math.ceil(run_time / (0.99 * time_step_max_for_stability))
 time_step = run_time / step_count  # s
 
-# domain between the PML layers
-domain_x_length = 100_000  # m
-domain_y_length = 100_000  # m
-domain_z_length = 100_000  # m
-
 # PML
-pml_layer_count = 10  # node layers on every side
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-pml_width = (pml_layer_count - 1) * cell_size  # m
-
-grid_shape = tuple(
-    node_index(domain_length + 2 * pml_width) + 1
-    for domain_length in (domain_x_length, domain_y_length, domain_z_length)
-)
 
 # current sheet along x, on all J_x nodes of one z plane, PML included
 peak_sheet_current = 1  # A/m, reached at run_time
-sheet_z = pml_width + 0.3 * domain_z_length  # m, on J_x nodes
+sheet_z = domain.pml_width + 0.3 * domain.domain_z_length  # m, on J_x nodes
 
 # uniform medium; charge relaxation time tau = eps0 / sigma
 relative_permittivity = 1
@@ -96,9 +79,9 @@ relaxation_time = vacuum_permittivity / conductivity  # s
 
 # phi: bump in the middle of the domain, zero on the PML
 bump_center = (
-    pml_width + domain_x_length / 2,
-    pml_width + domain_y_length / 2,
-    pml_width + domain_z_length / 2,
+    domain.pml_width + domain.domain_x_length / 2,
+    domain.pml_width + domain.domain_y_length / 2,
+    domain.pml_width + domain.domain_z_length / 2,
 )  # m
 bump_radius = 30_000  # m
 peak_potential_gradient = 1e4  # V/m
@@ -107,10 +90,17 @@ peak_potential_gradient = 1e4  # V/m
 snapshot_interval = 2
 
 # the plane x = bump_center[0] of the figures, and the physical domain of the distances
-slice_node_x = node_index(bump_center[0])
+slice_node_x = domain.node_index(bump_center[0])
 physical_region = tuple(
-    slice(node_index(pml_width), node_index(pml_width + domain_length) + 1)
-    for domain_length in (domain_x_length, domain_y_length, domain_z_length)
+    slice(
+        domain.node_index(domain.pml_width),
+        domain.node_index(domain.pml_width + domain_length) + 1,
+    )
+    for domain_length in (
+        domain.domain_x_length,
+        domain.domain_y_length,
+        domain.domain_z_length,
+    )
 )
 
 
@@ -119,14 +109,17 @@ physical_region = tuple(
 
 def node_positions(offset):
     return np.meshgrid(
-        *[cell_size * (np.arange(n) + shift) for n, shift in zip(grid_shape, offset)],
+        *[
+            domain.cell_size * (np.arange(n) + shift)
+            for n, shift in zip(domain.grid_shape, offset)
+        ],
         indexing="ij",
     )
 
 
 def l2_norm(field):
     """||field||_{L^2} over the physical domain, (component, i, j, k)."""
-    return math.sqrt(cell_size**3) * np.linalg.norm(
+    return math.sqrt(domain.cell_size**3) * np.linalg.norm(
         field[(slice(None), *physical_region)]
     )
 
@@ -136,12 +129,12 @@ def run(run_number, first_run_samples):
 
     Returns the fields of every sample in the physical domain (for the next run) and the results.
     """
-    assert (sheet_z / cell_size).is_integer(), "sheet not on J_x nodes"
+    assert (sheet_z / domain.cell_size).is_integer(), "sheet not on J_x nodes"
     current_hook = time_stepping.make_current_source_hook(
         source_current=source_current,
         current_positions=[node_positions(offset) for offset in electric_offsets],
         time_step=time_step,
-        cell_size=cell_size,
+        cell_size=domain.cell_size,
     )
     potential_gradient = discrete_gradient(potential(*node_positions((0, 0, 0))))
     # add_current_density does E -= 2 dt / (2 eps0 + sigma dt) J: this J adds grad_h phi to E
@@ -189,16 +182,27 @@ def run(run_number, first_run_samples):
             store_sample=store_sample,
         )
     )
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
     tic = time.time()
     time_stepping.run_simulation(
-        cell_size=cell_size,
+        cell_size=domain.cell_size,
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=grid_shape,
-        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-        pml_layer_count=pml_layer_count,
+        grid_shape=domain.grid_shape,
+        pml_layer_count=domain.pml_layer_count,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
         pml_grading_order=pml_grading_order,
@@ -214,7 +218,8 @@ def run(run_number, first_run_samples):
         add_sources_hook=add_sources_hook,
     )
     print(
-        f"grid {grid_shape}, {step_count} steps, {time.time() - tic:.3e} s", flush=True
+        f"grid {domain.grid_shape}, {step_count} steps, {time.time() - tic:.3e} s",
+        flush=True,
     )
     results = {
         "E_slices": np.array(E_slices),
@@ -225,7 +230,7 @@ def run(run_number, first_run_samples):
         ),
     }
     if distances:
-        results["distances"] = math.sqrt(cell_size**3) * np.array(distances)
+        results["distances"] = math.sqrt(domain.cell_size**3) * np.array(distances)
     return samples, results
 
 

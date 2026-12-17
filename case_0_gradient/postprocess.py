@@ -3,6 +3,7 @@ import os
 
 import matplotlib
 import matplotlib.pyplot as plt
+import domain
 import main
 import numpy as np
 from PIL import Image
@@ -72,20 +73,20 @@ frames[0].save("results/figures/Ex_Ey.gif", save_all=True, append_images=frames[
 # ParaView files in results/paraview/, coordinates in km, z = 0 on the ground surface (the plane the snapshots are taken on):
 # Ex.pvd, Ey.pvd: scalar on the Ex and Ey nodes of the surface plane (V/km); sigma.vti: vector (S/m) of the x, y, z edges on the primal nodes of the ground, PML included, up to the surface plane;
 # line_current.pvd: the line current (A) at its height above the ground; primal_grid.vtp, dual_grid.vtp: grid lines on the surface plane;
-# domain_box.vtp, pml_outer_box.vtp: the PML (main.pml_size cells on every side) is in between. The array pml is 1 in the PML, dual is 1 on the dual grid.
+# domain_box.vtp, pml_outer_box.vtp: the PML (domain.pml_size cells on every side) is in between. The array pml is 1 in the PML, dual is 1 on the dual grid.
 
 
 def position_km(node_x, node_y, node_z):
     """Positions (km), shape (..., 3), of nodes given by their indices along x, y, z (half-integers on the dual grid)."""
-    origin = [main.pml_size, main.pml_size, main.ground_layer_count]
+    origin = [domain.pml_size, domain.pml_size, main.ground_layer_count]
     node_indices = np.stack(np.broadcast_arrays(node_x, node_y, node_z), axis=-1)
-    return (node_indices - origin) * main.cell_size / 1e3
+    return (node_indices - origin) * domain.cell_size / 1e3
 
 
 def nodes_in_pml(node_count_x, node_count_y):
     """1 on the nodes of the PML, 0 in the physical domain (the nodes with the domain on both sides)."""
     in_pml = np.ones((node_count_x, node_count_y))
-    in_pml[main.pml_size : node_count_x - main.pml_size, main.pml_size : node_count_y - main.pml_size] = 0
+    in_pml[domain.pml_size : node_count_x - domain.pml_size, domain.pml_size : node_count_y - domain.pml_size] = 0
     return in_pml
 
 
@@ -96,9 +97,9 @@ def create_surface_grid_lines(node_counts, is_dual):
     polylines, pml_flags = [], []
     for line_axis in (0, 1):
         other_axis = 1 - line_axis
-        first_physical, last_physical = main.pml_size, line_counts[line_axis] - 1 - main.pml_size
+        first_physical, last_physical = domain.pml_size, line_counts[line_axis] - 1 - domain.pml_size
         for other_node in range(line_counts[other_axis]):
-            other_in_pml = not main.pml_size <= other_node <= line_counts[other_axis] - 1 - main.pml_size
+            other_in_pml = not domain.pml_size <= other_node <= line_counts[other_axis] - 1 - domain.pml_size
             for first, last, in_pml in [
                 (0, first_physical, True),
                 (first_physical, last_physical, other_in_pml),
@@ -117,9 +118,9 @@ def write_paraview_files():
     os.makedirs("results/paraview/steps", exist_ok=True)
     for old_file in glob.glob("results/paraview/*.vt[ip]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
         os.remove(old_file)
-    cell_km = main.cell_size / 1e3
+    cell_km = domain.cell_size / 1e3
     spacing = (cell_km, cell_km, cell_km)
-    node_counts = main.grid_shape[:2]
+    node_counts = domain.grid.shape[:2]
     in_pml = nodes_in_pml(*node_counts)[:, :, None]
     surface_node = main.ground_layer_count
 
@@ -127,14 +128,14 @@ def write_paraview_files():
         polylines, cell_arrays = create_surface_grid_lines(node_counts, is_dual)
         vtk_files.write_polylines(f"results/paraview/{name}.vtp", polylines, cell_arrays=cell_arrays)
     for name, low_node, high_node, pml_flag in [
-        ("domain_box", [main.pml_size] * 3, [main.pml_size + round(length / main.cell_size) for length in (main.domain_x_length, main.domain_y_length, main.domain_z_length)], 0.0),
-        ("pml_outer_box", [0] * 3, [n - 1 for n in main.grid_shape], 1.0),
+        ("domain_box", [domain.pml_size] * 3, [domain.pml_size + round(length / domain.cell_size) for length in (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length)], 0.0),
+        ("pml_outer_box", [0] * 3, [n - 1 for n in domain.grid.shape], 1.0),
     ]:
         edges = vtk_files.box_edges(position_km(*low_node), position_km(*high_node))
         vtk_files.write_polylines(f"results/paraview/{name}.vtp", edges, cell_arrays={"pml": [pml_flag] * len(edges)})
 
     ground_conductivity = main.create_ground_conductivity(
-        main.grid_shape,
+        domain.grid,
         main.ground_layer_count,
         main.left_conductivity,
         main.right_conductivity,
@@ -143,11 +144,11 @@ def write_paraview_files():
         main.gradient_factor,
     )
     conductivity = main.create_conductivity(
-        ground_conductivity, main.grid_shape, main.air_conductivity
+        ground_conductivity, main.air_conductivity, domain.grid
     )
     ground_node_count = main.ground_layer_count + 1  # the layers and the surface plane
     ground_nodes_in_pml = np.maximum(
-        in_pml, (np.arange(ground_node_count) < main.pml_size)[None, None, :]
+        in_pml, (np.arange(ground_node_count) < domain.pml_size)[None, None, :]
     )
     vtk_files.write_image_data(
         "results/paraview/sigma.vti",

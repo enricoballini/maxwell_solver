@@ -67,9 +67,6 @@ def run_box(
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
         grid_shape=simulation_grid.shape,
-        domain_lengths=tuple(
-            cell_size * count for count in simulation_grid.domain_shape
-        ),
         pml_layer_count=simulation_grid.pml_layer_count,
         alpha_max=1e-8,
         first_ex_edge_with_pml_memory=0,

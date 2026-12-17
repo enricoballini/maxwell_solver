@@ -1,15 +1,14 @@
+# ruff: noqa: I001
 import functools
 import math
 import os
-import sys
 import time
 
+import domain  # puts the folder of src and utils on the path
 import h5py
 import numpy as np
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd, time_stepping  # noqa: E402
-from utils import snapshots  # noqa: E402
+from src import fdtd, time_stepping
+from utils import preprocess, snapshots
 
 # problem setup and data: ---------------------------------------------------
 
@@ -18,32 +17,30 @@ vacuum_permeability = 4 * math.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = 1
 
-# grid
-cell_size = 10_000  # m
-domain_x_length = 2_300_000  # m, between the PML layers
-domain_y_length = 2_600_000  # m
-domain_z_length = 300_000  # m
-time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+# time
+time_step = 0.99 * domain.cell_size / (math.sqrt(3) * speed_of_light)  # s
 step_count = 300_000
 
 # PML
-pml_size = 10  # cells on every side
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-grid_shape = tuple(
-    round(length / cell_size) + 2 * pml_size
-    for length in (domain_x_length, domain_y_length, domain_z_length)
-)
 
 # line current
 current_peak = 100e3  # A
 current_peak_time = 5  # s
 current_fwhm = 10  # s
 current_axis = "x"
-current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1
+current_indices = [
+    0,
+    domain.grid.shape[0] - 2,
+    139,
+    139,
+    26,
+    26,
+]  # i0, i1, j0, j1, k0, k1
 
 # ground
 soil_labels_file = "data/250x280gem.h5"
@@ -65,17 +62,17 @@ def create_ground_conductivity(soil_labels_file, soil_materials_file, cell_size)
     return conductivity_by_label[soil_labels]
 
 
-def create_conductivity(ground_conductivity, grid_shape, air_conductivity):
+def create_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
-    Shape (3, nodes along x, nodes along y, nodes along z). Air above the ground; the x
-    and y edges on the surface plane lie between the top layer and the air and get their
-    mean. The ground covers the whole grid along x and y, PML included.
+    Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
+    lie between the top layer and the air and get their mean. The ground covers the whole
+    grid along x and y, boundary layers included.
     """
     ground_layer_count = ground_conductivity.shape[2]
-    air_layer_count = grid_shape[2] - ground_layer_count
+    air_layer_count = grid.shape[2] - ground_layer_count
 
-    air_layers = np.full((*grid_shape[:2], air_layer_count), air_conductivity)
+    air_layers = np.full((*grid.shape[:2], air_layer_count), air_conductivity)
     grid_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
     conductivity = np.stack([grid_layers] * 3)
     x_edges, y_edges = conductivity[:2]
@@ -101,27 +98,39 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     # no plots here (the cluster has no graphics): postprocess.py turns the data into ParaView files
 
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+
     source_current = create_source(
         step_count, time_step, current_peak, current_peak_time, current_fwhm
     )
     np.savez("results/source.npz", dt=time_step, g=source_current)
     ground_conductivity = create_ground_conductivity(
-        soil_labels_file, soil_materials_file, cell_size
+        soil_labels_file, soil_materials_file, domain.cell_size
     )
     conductivity = create_conductivity(
-        ground_conductivity, grid_shape, air_conductivity
+        ground_conductivity, air_conductivity, domain.grid
     )
 
     tic = time.time()
     time_stepping.run_simulation(
-        cell_size=cell_size,
+        cell_size=domain.cell_size,
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=grid_shape,
-        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-        pml_layer_count=pml_size,
+        grid_shape=domain.grid.shape,
+        pml_layer_count=domain.pml_size,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
         pml_grading_order=pml_grading_order,
@@ -130,7 +139,7 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types={face: "pml" for face in fdtd.face_names},
+        face_types=domain.grid.face_types,
         face_data={},
         before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
@@ -145,7 +154,7 @@ if __name__ == "__main__":
             current_axis=current_axis,
             box_indices=current_indices,
             current_series=source_current,
-            cell_size=cell_size,
+            cell_size=domain.cell_size,
         ),
     )
     print("Elapsed time is %f seconds." % (time.time() - tic))

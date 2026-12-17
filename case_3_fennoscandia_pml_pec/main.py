@@ -1,16 +1,15 @@
+# ruff: noqa: I001
 import functools
 import json
 import math
 import os
-import sys
 import time
 
+import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.spatial import cKDTree
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd, time_stepping  # noqa: E402
-from utils import preprocess, snapshots  # noqa: E402
+from src import fdtd, time_stepping
+from utils import preprocess, snapshots
 
 from pdb import set_trace as st
 
@@ -21,33 +20,30 @@ vacuum_permeability = 4 * math.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = 1
 
-# grid
-cell_size = 10_000  # m
-domain_x_length = 2_300_000  # m, between the PML layers
-domain_y_length = 2_600_000  # m
-domain_z_length = 300_000  # m
-time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+# time
+time_step = 0.99 * domain.cell_size / (math.sqrt(3) * speed_of_light)  # s
 step_count = 300_000
 
 # PML
-pml_size = 10  # cells on every side
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-domain_shape = tuple(
-    round(length / cell_size)
-    for length in (domain_x_length, domain_y_length, domain_z_length)
-)
-grid_shape = tuple(cell_count + 2 * pml_size for cell_count in domain_shape)
 
 # line current
 current_peak = 100e3  # A
 current_peak_time = 5  # s
 current_fwhm = 10  # s
 current_axis = "x"
-current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1
+current_indices = [
+    0,
+    domain.grid.shape[0] - 2,
+    139,
+    139,
+    26,
+    26,
+]  # i0, i1, j0, j1, k0, k1
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -72,8 +68,7 @@ def nearest_data_point_indices(data_points, cell_size, node_shape):
 
 def create_ground_conductivity(
     conductivity_file,
-    domain_shape,
-    cell_size,
+    grid,
     projection_center_latitude,
     projection_center_longitude,
     projection_scale_factor,
@@ -97,9 +92,9 @@ def create_ground_conductivity(
         projection_scale_factor,
         earth_radius,
     )  # m, the projection center is at (0, 0)
-    domain_center = cell_size * np.array(domain_shape[:2]) / 2  # m
+    domain_center = grid.cell_size * np.array(grid.domain_shape[:2]) / 2  # m
     nearest_data_point = nearest_data_point_indices(
-        data_point_positions + domain_center, cell_size, domain_shape[:2]
+        data_point_positions + domain_center, grid.cell_size, grid.domain_shape[:2]
     )
 
     # conductance (S) of the six 10 km layers, bottom to top
@@ -108,23 +103,22 @@ def create_ground_conductivity(
     )
     # water and sediments lie within the top 10 km
     layer_conductance[-1] += np.add(ground_model["Water"], ground_model["Sediments"])
-    assert cell_size == 10e3  # one cell per layer
-    return np.moveaxis(layer_conductance[:, nearest_data_point] / cell_size, 0, -1)
+    assert grid.cell_size == 10e3  # one cell per layer
+    return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity, domain_shape, air_conductivity, pml_size):
+def create_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
-    Shape (3, nodes along x, nodes along y, nodes along z). Air above the ground; the x
-    and y edges on the surface plane lie between the top layer and the air and get their
-    mean. The PML repeats the values on the boundary of the physical domain, orthogonal
-    to the boundary.
+    Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
+    lie between the top layer and the air and get their mean. The boundary layers repeat
+    the values on the boundary of the physical domain, orthogonal to the boundary.
     """
     ground_layer_count = ground_conductivity.shape[2]
-    air_layer_count = domain_shape[2] - ground_layer_count
+    air_layer_count = grid.domain_shape[2] - ground_layer_count
 
     # physical domain: the air on top of the ground, the same for the x, y and z edges
-    air_layers = np.full((*domain_shape[:2], air_layer_count), air_conductivity)
+    air_layers = np.full((*grid.domain_shape[:2], air_layer_count), air_conductivity)
     domain_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
     domain_conductivity = np.stack([domain_layers] * 3)
     x_edges, y_edges = domain_conductivity[:2]
@@ -132,8 +126,8 @@ def create_conductivity(ground_conductivity, domain_shape, air_conductivity, pml
     x_edges[:, :, ground_layer_count] = surface_conductivity
     y_edges[:, :, ground_layer_count] = surface_conductivity
 
-    # PML on all six faces of the physical domain, the first axis is not padded
-    padding = [(0, 0)] + [(pml_size, pml_size)] * 3
+    # boundary layers on all six faces of the physical domain, the first axis is not padded
+    padding = [(0, 0)] + [grid.layer_counts[axis] for axis in "xyz"]
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
@@ -152,33 +146,44 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+
     source_current = create_source(
         step_count, time_step, current_peak, current_peak_time, current_fwhm
     )
     np.savez("results/source.npz", dt=time_step, g=source_current)
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
-        domain_shape,
-        cell_size,
+        domain.grid,
         projection_center_latitude,
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
     )
     conductivity = create_conductivity(
-        ground_conductivity, domain_shape, air_conductivity, pml_size
+        ground_conductivity, air_conductivity, domain.grid
     )
 
     tic = time.time()
     time_stepping.run_simulation(
-        cell_size=cell_size,
+        cell_size=domain.cell_size,
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=grid_shape,
-        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-        pml_layer_count=pml_size,
+        grid_shape=domain.grid.shape,
+        pml_layer_count=domain.pml_size,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
         pml_grading_order=pml_grading_order,
@@ -187,7 +192,7 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types={face: "pml" for face in fdtd.face_names},
+        face_types=domain.grid.face_types,
         face_data={},
         before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
             step_count=step_count,
@@ -202,7 +207,7 @@ if __name__ == "__main__":
             current_axis=current_axis,
             box_indices=current_indices,
             current_series=source_current,
-            cell_size=cell_size,
+            cell_size=domain.cell_size,
         ),
     )
     print("Elapsed time is %f seconds." % (time.time() - tic))

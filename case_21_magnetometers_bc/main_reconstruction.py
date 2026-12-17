@@ -8,7 +8,7 @@ import domain_reference
 import main_reference
 import numpy as np
 from src import fdtd, time_stepping
-from utils import interpolation
+from utils import interpolation, preprocess
 
 # The ground alone with the data of the reference run (main_reference.py) on its top face (PMC), PML on the
 # other five faces, no source. compare.py then compares it with the reference.
@@ -27,6 +27,23 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
     tic = time.time()
+
+    preprocess.check_domain_lengths(
+        (
+            domain_reconstruction.domain_x_length,
+            domain_reconstruction.domain_y_length,
+            domain_reconstruction.domain_z_length,
+        ),
+        domain_reconstruction.cell_size,
+    )
+    preprocess.check_alpha_max(main_reference.alpha_max)
+    preprocess.check_time_step(
+        main_reference.time_step,
+        domain_reconstruction.cell_size,
+        (main_reference.relative_permittivity,) * 3,
+        main_reference.vacuum_permeability,
+        main_reference.vacuum_permittivity,
+    )
 
     reference_grid = domain_reference.reference_grid
     ground_grid = domain_reconstruction.ground_grid
@@ -88,11 +105,6 @@ if __name__ == "__main__":
             run_simulation=functools.partial(
                 main_reference.run_simulation,
                 grid_shape=ground_grid.shape,
-                domain_lengths=(
-                    domain_reconstruction.domain_x_length,
-                    domain_reconstruction.domain_y_length,
-                    domain_reconstruction.domain_z_length,
-                ),
                 conductivity=main_reference.create_conductivity(
                     ground_conductivity,
                     main_reference.air_conductivity,

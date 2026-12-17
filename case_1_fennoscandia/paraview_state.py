@@ -20,7 +20,7 @@ from paraview.simple import (
 )
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
-# Run with ParaView's pvbatch after GICpostprocess.py: writes results/paraview/fields.pvsm, the one file to open (File > Load State).
+# Run with ParaView's pvbatch after postprocess.py: writes results/paraview/fields.pvsm, the one file to open (File > Load State).
 # Every file of results/paraview/ is a separate source, at the last time step. E and B: outline of the volume, white arrows (direction only,
 # fixed length) at about 1000 points spread in the volume, and a horizontal slice on the first node plane with z >= 0 (E at z = 0, B at z = 5 km), log colour scale from 1% to 99% of the nonzero values.
 # Axes with ticks in km (z = 0 at the ground).

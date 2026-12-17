@@ -1,6 +1,7 @@
 import glob
 import os
 
+import domain
 import main
 import numpy as np
 from utils import preprocess  # noqa: E402
@@ -23,15 +24,14 @@ for old_file in glob.glob("results/paraview/*.vt[ipm]") + glob.glob("results/par
 
 ground_conductivity = main.create_ground_conductivity(
     main.conductivity_file,
-    main.domain_shape,
-    main.cell_size,
+    domain.grid,
     main.projection_center_latitude,
     main.projection_center_longitude,
     main.projection_scale_factor,
     main.earth_radius,
 )
-cell_km = main.cell_size / 1e3
-pml_size = main.pml_size
+cell_km = domain.cell_size / 1e3
+pml_size = domain.pml_size
 surface_index = pml_size + ground_conductivity.shape[2]
 vector_fields = {
     "E": {"components": ["Ex", "Ey", "Ez"], "scale": 1e3, "node_offset": 0},
@@ -156,7 +156,7 @@ def grid_planes(is_dual):
 
 files = sorted(glob.glob("results/fields_*.npz"))
 saved_shape = np.load(files[0])["Ex"].shape
-saved_with_pml = saved_shape[:2] == main.grid_shape[:2]
+saved_with_pml = saved_shape[:2] == domain.grid.shape[:2]
 domain_shape = [n - 2 * pml_size for n in saved_shape] if saved_with_pml else list(saved_shape)
 extended_shape = [n + 2 * pml_size for n in domain_shape]
 first_saved_node = 0 if saved_with_pml else pml_size
@@ -174,13 +174,13 @@ outer_box = box_edges(position_km(0, 0, 0), position_km(*extended_shape))
 write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"pml": [1.0] * len(outer_box)})
 projection_center = np.array([position_km(extended_shape[0] / 2, extended_shape[1] / 2, surface_index + height) for height in (0, 20)])
 write_polylines("results/paraview/projection_center.vtp", [projection_center])
-graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(main.domain_shape[:2]))
+graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(domain.grid.domain_shape[:2]))
 write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags})
 
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
 
-conductivity = main.create_conductivity(ground_conductivity, main.domain_shape, main.air_conductivity, pml_size)
+conductivity = main.create_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,

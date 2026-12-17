@@ -1,0 +1,30 @@
+"""Grid of case 0: the ground and the air above it, PML on every face."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.grid import Grid
+
+cell_size = 10_000  # m
+domain_x_length = 2_300_000  # m, between the boundary layers
+domain_y_length = 2_600_000  # m
+domain_z_length = 300_000  # m
+pml_size = 10  # node layers outside the domain on every PML face, along its normal
+
+grid = Grid(
+    cell_size,
+    domain_shape=tuple(
+        round(length / cell_size)
+        for length in (domain_x_length, domain_y_length, domain_z_length)
+    ),
+    face_types={
+        "x_low": "pml",
+        "x_high": "pml",
+        "y_low": "pml",
+        "y_high": "pml",
+        "z_low": "pml",
+        "z_high": "pml",
+    },
+    pml_layer_count=pml_size,
+)

@@ -4,7 +4,6 @@ import time
 
 import numpy as np
 from src import fdtd
-from utils import preprocess
 
 
 def run_simulation(
@@ -14,7 +13,6 @@ def run_simulation(
     vacuum_permittivity,
     step_count,
     grid_shape,
-    domain_lengths,
     pml_layer_count,
     alpha_max,
     first_ex_edge_with_pml_memory,
@@ -41,7 +39,6 @@ def run_simulation(
     - face_types: each name in fdtd.face_names -> "pml" or "pmc"
     - face_data: each "pmc" face -> data(n), its tangential H (A/m) at t_{n+1/2}
     - a "pml" face adds pml_layer_count node layers, a "pmc" face one
-    - domain_lengths (m) are measured between those layers
 
     Materials: conductivity (S/m) and relative_permittivity, one per axis, each a
     number or an array on the grid.
@@ -53,15 +50,6 @@ def run_simulation(
     pmc_faces = [name for name in fdtd.face_names if face_types[name] == "pmc"]
     if set(face_data) != set(pmc_faces):
         raise ValueError(f"face_data: one function for each PMC face, {pmc_faces}")
-    preprocess.check_domain_lengths(domain_lengths, cell_size)
-    preprocess.check_alpha_max(alpha_max)
-    preprocess.check_time_step(
-        time_step,
-        cell_size,
-        relative_permittivity,
-        vacuum_permeability,
-        vacuum_permittivity,
-    )
     simulation = fdtd.create_simulation()
     fdtd.set_vacuum(simulation, vacuum_permeability, vacuum_permittivity)
     fdtd.set_pml(
@@ -85,16 +73,26 @@ def run_simulation(
     for step in range(step_count + 1):
         before_magnetic_update_hook(simulation, step)
         fdtd.update_magnetic_field(simulation)
-        fdtd.add_pml_correction_to_magnetic_field(simulation)
-        for name in pmc_faces:
-            fdtd.set_tangential_magnetic_field(simulation, name, *face_data[name](step))
+        update_bc_magnetic_field(simulation, face_data, step)
         after_magnetic_update_hook(simulation, step)
         if step == step_count:
             break
         fdtd.update_electric_field(simulation)
-        fdtd.add_pml_correction_to_electric_field(simulation)
+        update_bc_electric_field(simulation)
         add_sources_hook(simulation, step)
     fdtd.delete_simulation(simulation)
+
+
+def update_bc_magnetic_field(simulation, face_data, step):
+    """PML correction of H^{n+1/2}, then the given tangential H on the PMC faces."""
+    fdtd.add_pml_correction_to_magnetic_field(simulation)
+    for face, data in face_data.items():
+        fdtd.set_tangential_magnetic_field(simulation, face, *data(step))
+
+
+def update_bc_electric_field(simulation):
+    """PML correction of E^{n+1}; the PMC faces need nothing here."""
+    fdtd.add_pml_correction_to_electric_field(simulation)
 
 
 def do_nothing_hook(simulation, step):

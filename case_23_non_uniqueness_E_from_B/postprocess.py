@@ -1,6 +1,7 @@
 import os
 import shutil
 
+import domain
 import main
 import matplotlib
 import matplotlib.pyplot as plt
@@ -54,8 +55,8 @@ def field_figure(first_run, second_run):
         (r"$|\mathbf{B}|$ (nT), both runs", first_run["B_slices"], 1e9),
     ]
     y_km, z_km = [
-        (np.arange(n) * main.cell_size - main.pml_width) / 1e3
-        for n in main.grid_shape[1:]
+        (np.arange(n) * domain.cell_size - domain.pml_width) / 1e3
+        for n in domain.grid_shape[1:]
     ]
     figure, axes_grid = plt.subplots(
         len(samples),
@@ -102,8 +103,8 @@ def field_figure(first_run, second_run):
 
 
 def position_km(node_indices):
-    origin = [main.pml_width, main.pml_width, main.sheet_z]
-    return (np.asarray(node_indices) * main.cell_size - origin) / 1e3
+    origin = [domain.pml_width, domain.pml_width, main.sheet_z]
+    return (np.asarray(node_indices) * domain.cell_size - origin) / 1e3
 
 
 def pml_nodes(shape, is_dual):
@@ -111,10 +112,10 @@ def pml_nodes(shape, is_dual):
     in_pml[
         tuple(
             slice(
-                main.pml_layer_count - 1,
-                n - main.pml_layer_count + (0 if is_dual else 1),
+                domain.pml_layer_count - 1,
+                n - domain.pml_layer_count + (0 if is_dual else 1),
             )
-            for n in main.grid_shape
+            for n in domain.grid_shape
         )
     ] = 0
     return in_pml
@@ -122,15 +123,15 @@ def pml_nodes(shape, is_dual):
 
 def grid_planes(is_dual):
     shift = 0.5 if is_dual else 0
-    node_count = [n - 1 if is_dual else n for n in main.grid_shape]
-    first_physical_node = main.pml_layer_count - 1
+    node_count = [n - 1 if is_dual else n for n in domain.grid_shape]
+    first_physical_node = domain.pml_layer_count - 1
     last_physical_node = [
-        n - main.pml_layer_count - (1 if is_dual else 0) for n in main.grid_shape
+        n - domain.pml_layer_count - (1 if is_dual else 0) for n in domain.grid_shape
     ]
     plane_nodes = [
-        main.grid_shape[0] // 2,
-        main.grid_shape[1] // 2,
-        main.node_index(main.sheet_z),
+        domain.grid_shape[0] // 2,
+        domain.grid_shape[1] // 2,
+        domain.node_index(main.sheet_z),
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(plane_nodes):
@@ -158,7 +159,7 @@ def write_paraview_files():
     folder = "results/paraview"
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(f"{folder}/steps")
-    spacing = [main.cell_size / 1e3] * 3
+    spacing = [domain.cell_size / 1e3] * 3
 
     for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
         polylines, cell_arrays = grid_planes(is_dual)
@@ -168,18 +169,18 @@ def write_paraview_files():
     for name, low_node, high_node, in_pml in [
         (
             "domain_box",
-            [main.node_index(main.pml_width)] * 3,
+            [domain.node_index(domain.pml_width)] * 3,
             [
-                main.node_index(main.pml_width + length)
+                domain.node_index(domain.pml_width + length)
                 for length in (
-                    main.domain_x_length,
-                    main.domain_y_length,
-                    main.domain_z_length,
+                    domain.domain_x_length,
+                    domain.domain_y_length,
+                    domain.domain_z_length,
                 )
             ],
             0.0,
         ),
-        ("pml_outer_box", [0] * 3, [n - 1 for n in main.grid_shape], 1.0),
+        ("pml_outer_box", [0] * 3, [n - 1 for n in domain.grid_shape], 1.0),
     ]:
         edges = vtk_files.box_edges(position_km(low_node), position_km(high_node))
         vtk_files.write_polylines(
@@ -193,13 +194,13 @@ def write_paraview_files():
             f"ParaView snapshot {sample}/{main.step_count}: t - t_1 = {elapsed:.1f} us",
             flush=True,
         )
-        sheet_values = np.zeros((main.grid_shape[0] - 1, main.grid_shape[1], 1, 3))
+        sheet_values = np.zeros((domain.grid_shape[0] - 1, domain.grid_shape[1], 1, 3))
         sheet_values[..., 0] = main.sheet_current((sample - 1) * main.time_step)
         file_name = f"steps/K_{sample:04d}.vti"
         vtk_files.write_image_data(
             f"{folder}/{file_name}",
             sheet_values.shape[:3],
-            position_km([0.5, 0, main.node_index(main.sheet_z)]),
+            position_km([0.5, 0, domain.node_index(main.sheet_z)]),
             spacing,
             {"K": sheet_values},
         )

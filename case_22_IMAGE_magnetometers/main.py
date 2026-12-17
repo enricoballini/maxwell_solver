@@ -1,23 +1,21 @@
+# ruff: noqa: I001
 import functools
 import json
 import math
 import os
-import sys
 import time
 import warnings
 from datetime import datetime
 
+import domain  # puts the folder of src and utils on the path
 import numpy as np
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd, time_stepping
-from utils import grid, interpolation, preprocess
-
 from plot_IMAGE_magnetometer_data import (
     read_magnetic_field,
     read_station_codes,
     read_station_coordinates,
 )
+from src import fdtd, time_stepping
+from utils import interpolation, preprocess
 
 # problem setup and data: ---------------------------------------------------
 # Theory: notes-umea/03_physics.tex, "B data", "Implemented approach: synthetic data before t0".
@@ -29,36 +27,14 @@ vacuum_permeability = 4 * math.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = 1
 
-# grid: the whole Fennoscandia of case_1 and case_3
-cell_size = 10_000  # m
-domain_x_length = 2_300_000  # m, between the boundary layers
-domain_y_length = 2_600_000  # m
-domain_z_length = 70_000  # m, the six ground layers and the surface plane
-time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
+time_step = 0.99 * domain.cell_size / (math.sqrt(3) * speed_of_light)  # s
 
 # boundary conditions: the top face z = 0 carries the data
-pml_size = 10  # node layers outside the domain on every PML face, along its normal
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-ground_grid = grid.Grid(
-    cell_size,
-    domain_shape=tuple(
-        round(length / cell_size)
-        for length in (domain_x_length, domain_y_length, domain_z_length)
-    ),
-    face_types={
-        "x_low": "pml",
-        "x_high": "pml",
-        "y_low": "pml",
-        "y_high": "pml",
-        "z_low": "pml",
-        "z_high": "pmc",
-    },
-    pml_layer_count=pml_size,
-)
 
 # magnetometer data (IMAGE network, 10 s samples) and the simulated time window
 data_date = "20240510"  # YYYYMMDD, UT
@@ -270,6 +246,19 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     tic = time.time()
 
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+
     # 1. magnetometer data of the window, downsampled in time, on the stations inside the domain
     window_start = datetime.strptime(
         f"{data_date} {window_start_time}", "%Y%m%d %H:%M:%S"
@@ -292,9 +281,9 @@ if __name__ == "__main__":
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
-        ground_grid,
+        domain.ground_grid,
     )
-    used = choose_stations(station_positions, image_field, ground_grid)
+    used = choose_stations(station_positions, image_field, domain.ground_grid)
     print(
         f"{used.sum()} of {len(used)} stations inside the domain with data: "
         f"{', '.join(station_codes[used])}"
@@ -311,8 +300,8 @@ if __name__ == "__main__":
     boundary_fields = interpolation.create_boundary_fields(
         station_field,
         station_positions,
-        ground_grid.shape[:2],
-        cell_size,
+        domain.ground_grid.shape[:2],
+        domain.cell_size,
         interpolation_exponent,
         gradient_correction_factor,
         vacuum_permeability,
@@ -334,28 +323,27 @@ if __name__ == "__main__":
 
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
-        ground_grid,
+        domain.ground_grid,
         projection_center_latitude,
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
     )
     ground_surface_z_index = (
-        ground_grid.domain_start[2] + ground_conductivity.shape[2]
+        domain.ground_grid.domain_start[2] + ground_conductivity.shape[2]
     )  # k_g
     assert (
-        ground_surface_z_index == ground_grid.shape[2] - 2
+        ground_surface_z_index == domain.ground_grid.shape[2] - 2
     )  # the wall of the top face
     run_simulation = functools.partial(
         time_stepping.run_simulation,
-        cell_size=cell_size,
+        cell_size=domain.cell_size,
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=ground_grid.shape,
-        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-        pml_layer_count=pml_size,
+        grid_shape=domain.ground_grid.shape,
+        pml_layer_count=domain.pml_size,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
         pml_grading_order=pml_grading_order,
@@ -363,10 +351,10 @@ if __name__ == "__main__":
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=create_conductivity(
-            ground_conductivity, air_conductivity, ground_grid
+            ground_conductivity, air_conductivity, domain.ground_grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types=ground_grid.face_types,
+        face_types=domain.ground_grid.face_types,
         face_data={
             "z_high": interpolation.make_boundary_data(
                 data_step_times, boundary_fields, 0.0, time_step
@@ -381,7 +369,10 @@ if __name__ == "__main__":
     def store_sample(sample_number, electric_field, magnetic_field):
         simulated_station_field.append(
             interpolation.sample_stations(
-                magnetic_field, station_positions, ground_surface_z_index, cell_size
+                magnetic_field,
+                station_positions,
+                ground_surface_z_index,
+                domain.cell_size,
             )
         )
         surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])

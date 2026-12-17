@@ -1,13 +1,13 @@
+# ruff: noqa: I001
 import math
 import os
-import sys
 import time
 
+import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.special import i0e, i1e
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd, time_stepping  # noqa: E402
+from src import fdtd, time_stepping
+from utils import preprocess
 
 # problem setup and data: ---------------------------------------------------
 
@@ -83,28 +83,27 @@ def reference_solution(x, y, z, time):
     return electric, magnetic
 
 
-def node_index(position, space_refinement):
-    return round(position * space_refinement / cell_size)
-
-
-def grid_shape(space_refinement):
-    return tuple(
-        node_index(domain_length + 2 * pml_width, space_refinement) + 1
-        for domain_length in (domain_x_length, domain_y_length, domain_z_length)
-    )
-
-
 def error_nodes(space_refinement):
     """The domain: one x node in the middle, all y and z nodes."""
     return (
-        np.array([node_index(pml_width + domain_x_length / 2, space_refinement)]),
-        np.arange(
-            node_index(pml_width, space_refinement),
-            node_index(pml_width + domain_y_length, space_refinement),
+        np.array(
+            [
+                domain.node_index(
+                    domain.pml_width + domain.domain_x_length / 2, space_refinement
+                )
+            ]
         ),
         np.arange(
-            node_index(pml_width, space_refinement),
-            node_index(pml_width + domain_z_length, space_refinement),
+            domain.node_index(domain.pml_width, space_refinement),
+            domain.node_index(
+                domain.pml_width + domain.domain_y_length, space_refinement
+            ),
+        ),
+        np.arange(
+            domain.node_index(domain.pml_width, space_refinement),
+            domain.node_index(
+                domain.pml_width + domain.domain_z_length, space_refinement
+            ),
         ),
     )
 
@@ -120,7 +119,7 @@ def node_positions(cell_size, node_indices, offset):
 
 
 def exact_samples(space_refinement):
-    refined_cell_size = cell_size / space_refinement
+    refined_cell_size = domain.cell_size / space_refinement
     error_node_indices = error_nodes(space_refinement)
     for sample in range(1, step_count + 1):
         yield np.array(
@@ -156,32 +155,26 @@ vacuum_permittivity = 1 / (vacuum_permeability * speed_of_light**2)  # F/m
 electric_offsets = 0.5 * np.eye(3)  # E and J components, in cells from the node
 magnetic_offsets = 0.5 - electric_offsets
 
-# grid of refinement 1; refinement m divides cell_size by m and keeps the faces in place
-cell_size = 2_000  # m # same cell size in each direction x,y,z
+# time
 run_time = 1e-4  # s
 # time steps of refinement 1, the fields are compared after each
-time_step_max_for_stability = cell_size / (math.sqrt(3) * speed_of_light)
+time_step_max_for_stability = domain.cell_size / (math.sqrt(3) * speed_of_light)
 print(f"\ntime_step_max_for_stability = {time_step_max_for_stability:.6e}")
 step_count = math.ceil(run_time / (0.99 * time_step_max_for_stability))
 time_step = run_time / step_count  # s
 
-# domain between the PML layers of refinement 1
-domain_x_length = 100_000  # m
-domain_y_length = 100_000  # m
-domain_z_length = 100_000  # m
-
 # PML
-pml_layer_count = 10  # node layers on every side, at every refinement
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-pml_width = (pml_layer_count - 1) * cell_size  # m, at refinement 1
 
 # current sheet along x, on all J_x nodes of one z plane, PML included
 peak_sheet_current = 1  # A/m, reached at run_time
-sheet_z = pml_width + domain_z_length / 2  # m, on J_x nodes at every refinement
+sheet_z = (
+    domain.pml_width + domain.domain_z_length / 2
+)  # m, on J_x nodes at every refinement
 
 # uniform medium
 relative_permittivity = 1
@@ -206,10 +199,10 @@ quadrature_points_reference_solution = 32
 
 
 def run_refinement(space_refinement, time_refinement, save_full_fields=False):
-    refined_cell_size = cell_size / space_refinement
+    refined_cell_size = domain.cell_size / space_refinement
     refined_time_step = time_step / time_refinement
     refined_step_count = step_count * time_refinement
-    refined_grid_shape = grid_shape(space_refinement)
+    refined_grid_shape = domain.grid_shape(space_refinement)
     assert (sheet_z / refined_cell_size).is_integer(), "sheet not on J_x nodes"
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
     E_samples, B_samples = [], []
@@ -240,6 +233,18 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
         time_step=refined_time_step,
         cell_size=refined_cell_size,
     )
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        refined_cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        refined_time_step,
+        refined_cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
     tic = time.time()
     time_stepping.run_simulation(
         cell_size=refined_cell_size,
@@ -248,8 +253,7 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
         vacuum_permittivity=vacuum_permittivity,
         step_count=refined_step_count,
         grid_shape=refined_grid_shape,
-        domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-        pml_layer_count=pml_layer_count,
+        pml_layer_count=domain.pml_layer_count,
         alpha_max=alpha_max,
         first_ex_edge_with_pml_memory=0,
         pml_grading_order=pml_grading_order,

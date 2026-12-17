@@ -1,6 +1,7 @@
 import os
 import shutil
 
+import domain
 import main
 import matplotlib
 import matplotlib.pyplot as plt
@@ -39,10 +40,10 @@ def convergence_study():
             for refinement in time_refinements
         ]
     ).T
-    cell_sizes = main.cell_size / space_refinements / 1e3  # km
+    cell_sizes = domain.cell_size / space_refinements / 1e3  # km
     time_steps = main.time_step / time_refinements * 1e6  # us
     fixed_time_step = main.time_step / main.space_study_time_refinement * 1e6
-    fixed_cell_size = main.cell_size / main.time_study_space_refinement / 1e3
+    fixed_cell_size = domain.cell_size / main.time_study_space_refinement / 1e3
 
     print("space study, errors against the exact solution:")
     for cell_size, error in zip(cell_sizes, space_errors.T):
@@ -106,8 +107,8 @@ def convergence_study():
 
 
 def position_km(node_indices, space_refinement):
-    origin = [main.pml_width, main.pml_width, main.sheet_z]
-    return (np.asarray(node_indices) * main.cell_size / space_refinement - origin) / 1e3
+    origin = [domain.pml_width, domain.pml_width, main.sheet_z]
+    return (np.asarray(node_indices) * domain.cell_size / space_refinement - origin) / 1e3
 
 
 def pml_nodes(shape, is_dual, space_refinement):
@@ -115,10 +116,10 @@ def pml_nodes(shape, is_dual, space_refinement):
     in_pml[
         tuple(
             slice(
-                main.pml_layer_count - 1,
-                n - main.pml_layer_count + (0 if is_dual else 1),
+                domain.pml_layer_count - 1,
+                n - domain.pml_layer_count + (0 if is_dual else 1),
             )
-            for n in main.grid_shape(space_refinement)
+            for n in domain.grid_shape(space_refinement)
         )
     ] = 0
     return in_pml
@@ -138,7 +139,7 @@ def write_image_data(path, origin, point_arrays, space_refinement):
         file.write(
             '<?xml version="1.0"?>\n'
             '<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian" header_type="UInt64">\n'
-            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(main.cell_size / space_refinement / 1e3)] * 3)}">\n'
+            f'<ImageData WholeExtent="{extent}" Origin="{" ".join(map(str, origin))}" Spacing="{" ".join([str(domain.cell_size / space_refinement / 1e3)] * 3)}">\n'
             f'<Piece Extent="{extent}">\n<PointData {active}="{first_name}">{data_arrays}</PointData>\n</Piece>\n</ImageData>\n'
             '<AppendedData encoding="raw">\n_'.encode()
         )
@@ -193,16 +194,16 @@ def box_edges(low_corner, high_corner):
 
 def grid_planes(is_dual, space_refinement):
     shift = 0.5 if is_dual else 0
-    grid_shape = main.grid_shape(space_refinement)
+    grid_shape = domain.grid_shape(space_refinement)
     node_count = [n - 1 if is_dual else n for n in grid_shape]
-    first_physical_node = main.pml_layer_count - 1
+    first_physical_node = domain.pml_layer_count - 1
     last_physical_node = [
-        n - main.pml_layer_count - (1 if is_dual else 0) for n in grid_shape
+        n - domain.pml_layer_count - (1 if is_dual else 0) for n in grid_shape
     ]
     plane_nodes = [
         grid_shape[0] // 2,
         grid_shape[1] // 2,
-        main.node_index(main.sheet_z, space_refinement),
+        domain.node_index(main.sheet_z, space_refinement),
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(plane_nodes):
@@ -228,8 +229,8 @@ def grid_planes(is_dual, space_refinement):
 
 def write_paraview_files(space_refinement):
     folder = f"results/paraview/space{space_refinement}"
-    cell_size = main.cell_size / space_refinement
-    grid_shape = main.grid_shape(space_refinement)
+    cell_size = domain.cell_size / space_refinement
+    grid_shape = domain.grid_shape(space_refinement)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(f"{folder}/steps")
 
@@ -238,13 +239,13 @@ def write_paraview_files(space_refinement):
     for name, low_node, high_node, in_pml in [
         (
             "domain_box",
-            [main.node_index(main.pml_width, space_refinement)] * 3,
+            [domain.node_index(domain.pml_width, space_refinement)] * 3,
             [
-                main.node_index(main.pml_width + length, space_refinement)
+                domain.node_index(domain.pml_width + length, space_refinement)
                 for length in (
-                    main.domain_x_length,
-                    main.domain_y_length,
-                    main.domain_z_length,
+                    domain.domain_x_length,
+                    domain.domain_y_length,
+                    domain.domain_z_length,
                 )
             ],
             0.0,

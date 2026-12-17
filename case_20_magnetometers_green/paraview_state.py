@@ -44,6 +44,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
 sys.path.insert(0, os.path.dirname(case_folder))
+import domain  # noqa: E402
 import main  # noqa: E402
 
 from utils import paraview_scene  # noqa: E402
@@ -216,7 +217,7 @@ def array_magnitudes(source, array_name, times):
 
 current_names = ["reference_current", "reconstructed_current"]
 largest_current = {name: array_magnitudes(sources[name], name, [peak_time]).max() for name in current_names}
-arrow_spacing = current_arrow_stride * main.cell_size / 1e3  # km
+arrow_spacing = current_arrow_stride * domain.cell_size / 1e3  # km
 
 reference_arrows = add_plane_arrows("reference_current_3d", sources["reference_current"], "reference_current")
 reference_arrows.ScaleArray = ["POINTS", "reference_current"]
@@ -307,7 +308,7 @@ lines_display.LineWidth = 3
 lines_display.Translation = [0, 0, arrow_spacing]
 
 mosaic_bounds = sources["green_panels"].GetDataInformation().GetBounds()
-panel_size = [(main.grid_shape[axis] - 1) * main.cell_size / 1e3 for axis in (0, 1)]
+panel_size = [(domain.grid.shape[axis] - 1) * domain.cell_size / 1e3 for axis in (0, 1)]
 panel_offsets = [
     (mosaic_bounds[2 * axis + 1] - mosaic_bounds[2 * axis] - panel_size[axis]) / (count - 1)
     for axis, count in enumerate([main.spline_count_x, main.spline_count_y])

@@ -263,6 +263,23 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     tic = time.time()
 
+    preprocess.check_domain_lengths(
+        (
+            domain_reference.domain_x_length,
+            domain_reference.domain_y_length,
+            domain_reference.domain_z_length,
+        ),
+        domain_reference.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain_reference.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
         domain_reference.reference_grid,
@@ -288,11 +305,6 @@ if __name__ == "__main__":
         run_simulation=functools.partial(
             run_simulation,
             grid_shape=domain_reference.reference_grid.shape,
-            domain_lengths=(
-                domain_reference.domain_x_length,
-                domain_reference.domain_y_length,
-                domain_reference.domain_z_length,
-            ),
             conductivity=create_conductivity(
                 ground_conductivity, air_conductivity, domain_reference.reference_grid
             ),

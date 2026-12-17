@@ -1,6 +1,7 @@
 import glob
 import os
 
+import domain
 import main
 import numpy as np
 from utils import preprocess, vtk_files  # noqa: E402
@@ -35,20 +36,19 @@ for old_file in glob.glob("results/paraview/*.vt[ipm]") + glob.glob("results/par
 
 ground_conductivity = main.create_ground_conductivity(
     main.conductivity_file,
-    main.domain_shape,
-    main.cell_size,
+    domain.grid,
     main.projection_center_latitude,
     main.projection_center_longitude,
     main.projection_scale_factor,
     main.earth_radius,
 )
-cell_km = main.cell_size / 1e3
+cell_km = domain.cell_size / 1e3
 spacing_km = (cell_km, cell_km, cell_km)
-pml_size = main.pml_size
+pml_size = domain.pml_size
 surface_index = pml_size + ground_conductivity.shape[2]
-sheet_node = surface_index + round(main.sheet_height / main.cell_size)
-domain_shape = list(main.domain_shape)
-extended_shape = list(main.grid_shape)
+sheet_node = surface_index + round(main.sheet_height / domain.cell_size)
+domain_shape = list(domain.grid.domain_shape)
+extended_shape = list(domain.grid.shape)
 in_pml = np.ones(extended_shape)
 in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
 
@@ -130,7 +130,7 @@ def write_current_series(name, amplitudes, shape_currents, times):
     """Time series name.pvd of the sheet current sum_a amplitudes[time, a] r_a as a surface current density (A/m) on the primal nodes of the plane z0."""
     time_steps = []
     for time_index, (time, shape_amplitudes) in enumerate(zip(times, amplitudes)):
-        current_x, current_y = (main.cell_size * np.tensordot(shape_amplitudes, shape_current, 1) for shape_current in shape_currents)
+        current_x, current_y = (domain.cell_size * np.tensordot(shape_amplitudes, shape_current, 1) for shape_current in shape_currents)
         # mean of the two edges of the component next to the node
         sheet_current = np.zeros((*extended_shape[:2], 1, 3))
         sheet_current[1:, :, 0, 0] = (current_x[1:, :] + current_x[:-1, :]) / 2
@@ -150,10 +150,10 @@ outer_box = vtk_files.box_edges(position_km(0, 0, 0), position_km(*extended_shap
 vtk_files.write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"pml": [1.0] * len(outer_box)})
 projection_center = np.array([position_km(extended_shape[0] / 2, extended_shape[1] / 2, surface_index + height) for height in (0, 20)])
 vtk_files.write_polylines("results/paraview/projection_center.vtp", [projection_center])
-graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(main.domain_shape[:2]))
+graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(domain.grid.domain_shape[:2]))
 vtk_files.write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags})
 
-conductivity = main.create_conductivity(ground_conductivity, main.domain_shape, main.air_conductivity, pml_size)
+conductivity = main.create_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 vtk_files.write_image_data(
     "results/paraview/sigma.vti",
     extended_shape,
@@ -171,7 +171,7 @@ for station_i, station_j in inversion["station_nodes"]:
         station_crosses.append(np.array([center - station_cross_half_length * direction, center + station_cross_half_length * direction]))
 vtk_files.write_polylines("results/paraview/stations.vtp", station_crosses)
 
-shape_currents = main.create_shape_currents(main.spline_count_x, main.spline_count_y, main.grid_shape, main.cell_size)
+shape_currents = main.create_shape_currents(main.spline_count_x, main.spline_count_y, domain.grid)
 write_current_series("reference_current", inversion["reference_amplitudes"], shape_currents, times)
 write_current_series("reconstructed_current", inversion["amplitudes"], shape_currents, times)
 

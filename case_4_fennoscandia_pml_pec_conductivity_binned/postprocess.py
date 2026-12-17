@@ -1,6 +1,7 @@
 import glob
 import os
 
+import domain
 import main
 import numpy as np
 
@@ -14,9 +15,9 @@ os.makedirs("results/paraview/steps", exist_ok=True)
 for old_file in glob.glob("results/paraview/*.vt[ipm]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
     os.remove(old_file)
 
-ground_conductivity = main.create_ground_conductivity(main.soil_labels_file, main.soil_materials_file, main.cell_size)
-cell_km = main.cell_size / 1e3
-pml_size = main.pml_size
+ground_conductivity = main.create_ground_conductivity(main.soil_labels_file, main.soil_materials_file, domain.cell_size)
+cell_km = domain.cell_size / 1e3
+pml_size = domain.pml_size
 surface_index = ground_conductivity.shape[2]
 vector_fields = {
     "E": {"components": ["Ex", "Ey", "Ez"], "scale": 1e3, "node_offset": 0},
@@ -135,7 +136,7 @@ write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"p
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 source_current = np.load("results/source.npz")["g"]
 
-conductivity = main.create_conductivity(ground_conductivity, main.grid_shape, main.air_conductivity)
+conductivity = main.create_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,

@@ -1,141 +1,157 @@
+# ruff: noqa: I001
+import functools
 import math
 import os
-import sys
 import time
 
+import domain  # puts the folder of src and utils on the path
 import h5py
 import numpy as np
+from src import fdtd, time_stepping
+from utils import preprocess, snapshots
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src import fdtd, time_stepping  # noqa: E402
+# problem setup and data: ---------------------------------------------------
 
-# Python translation of GICsimulation.m. Indices are 0-based: MATLAB index k -> k-1, range a:b -> a-1:b.
+speed_of_light = 299792458  # m/s
+vacuum_permeability = 4 * math.pi * 1e-7  # H/m
+vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
+relative_permittivity = 1
 
+# time
+time_step = 0.99 * domain.cell_size / (math.sqrt(3) * speed_of_light)  # s
+step_count = 300_000
 
-fdtd.reset_gpu()
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
-# No plots here (the cluster has no graphics): the data go to results/ (made by run.sh), GICpostprocess.py turns them into ParaView files
+# PML
+alpha_max = 0.08
+pml_grading_order = 3
+pml_alpha_grading_order = 1
+pml_kappa_max = 1
+pml_sigma_max_factor = 0.8
 
-###optimization parameters initialization
-clight = 299792458
-mu0 = 4 * np.pi * 1e-7
-eps0 = 1 / clight**2 / mu0
-unit = 10**3
-delX = 10 * unit
-delT = 0.99 * delX / (math.sqrt(3) * clight)
-timeSteps = 300000
+# line current
+current_peak = 100e3  # A
+current_peak_time = 5  # s
+current_fwhm = 10  # s
+current_axis = "x"
+current_indices = [1, 249, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1
+
+# ground
+soil_labels_file = "data/250x280gem.h5"
+soil_materials_file = "data/cond_250x280_materials.txt"
+air_conductivity = 0.0  # S/m
+
+# output
 progress_interval = 1000  # steps
 snapshot_interval = 10_000  # steps
-distancePML = 10
 
 
-Amax = 100e3  # 100 kA
-t0 = 5  #
-FWHM = 10  #
-sigma = FWHM / 4 / 2.355
-dt = delT
-t = np.arange(0, 100, dt) + dt / 2  # t_{n+1/2}, the times of J
-
-g = Amax * np.exp(-((t - t0) ** 2) / (2 * sigma**2))
-
-
-np.savez("results/source.npz", dt=dt, g=g[0:timeSteps])  # the part of g the solver uses
+def create_ground_conductivity(soil_labels_file, soil_materials_file, cell_size):
+    """Conductivity (S/m) of the ground nodes: (nodes along x, along y, ground layers)."""
+    with h5py.File(soil_labels_file) as soil_file:
+        assert (soil_file.attrs["dx_dy_dz"] == cell_size).all()
+        soil_labels = soil_file["data"][:]
+    # columns of the gprMax materials file: #material: eps_r sigma mu_r sigma_m ID
+    conductivity_by_label = np.loadtxt(soil_materials_file, usecols=2, comments=None)
+    return conductivity_by_label[soil_labels]
 
 
-domain_x_length = 2_300_000  # m, between the PML layers
-domain_y_length = 2_600_000  # m
-domain_z_length = 300_000  # m
-####save path
-flag_plot = 1
+def create_conductivity(ground_conductivity, air_conductivity, grid):
+    """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
-# --------------------project_FDTD_3D-----------------------
-pml_size = 10
-extend_dimX = round(domain_x_length / delX) + 2 * pml_size
-extend_dimY = round(domain_y_length / delX) + 2 * pml_size
-extend_dimZ = round(domain_z_length / delX) + 2 * pml_size
+    Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
+    lie between the top layer and the air and get their mean. The ground covers the whole
+    grid along x and y, boundary layers included.
+    """
+    ground_layer_count = ground_conductivity.shape[2]
+    air_layer_count = grid.shape[2] - ground_layer_count
 
-# # # #  Extend Dielectric profile for the CPML boundary condition
-
-SimOri = np.round([extend_dimX / 2, extend_dimY / 2, extend_dimZ / 2])
-eps_infx = np.ones((extend_dimX, extend_dimY, extend_dimZ))
-sigma_sx = 0.0000 * np.ones((extend_dimX, extend_dimY, extend_dimZ))
-eps_infy = eps_infx.copy()  # .copy(): MATLAB assignment copies the array
-eps_infz = eps_infx.copy()
-sigma_sy = sigma_sx.copy()
-sigma_sz = sigma_sx.copy()
-with h5py.File("data/250x280gem.h5") as soil_file:
-    assert (soil_file.attrs["dx_dy_dz"] == delX).all()
-    soil_labels = soil_file["data"][:]
-# columns of the gprMax materials file: #material: eps_r sigma mu_r sigma_m ID
-conductivity_by_label = np.loadtxt(
-    "data/cond_250x280_materials.txt", usecols=2, comments=None
-)
-ground_conductivity = conductivity_by_label[soil_labels]
-ground_layers = soil_labels.shape[2]
-sigma_sx[:, :, :ground_layers] = ground_conductivity
-sigma_sy[:, :, :ground_layers] = ground_conductivity
-sigma_sz[:, :, :ground_layers] = ground_conductivity
-sigma_sx[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
-sigma_sy[:, :, ground_layers] = ground_conductivity[:, :, -1] / 2
-current_indices = [1, 249, 139, 139, 26, 26]
-np.savez(
-    "results/setup.npz",
-    delX=delX,
-    delT=delT,
-    pml_size=pml_size,
-    surface_index=ground_layers,
-    current_indices=current_indices,
-)
+    air_layers = np.full((*grid.shape[:2], air_layer_count), air_conductivity)
+    grid_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
+    conductivity = np.stack([grid_layers] * 3)
+    x_edges, y_edges = conductivity[:2]
+    surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
+    x_edges[:, :, ground_layer_count] = surface_conductivity
+    y_edges[:, :, ground_layer_count] = surface_conductivity
+    return conductivity
 
 
-def save_fields(simulation, iteration):
-    np.savez(
-        f"results/fields_{iteration:06d}.npz",
-        step=iteration,
-        **{
-            name: fdtd.read_field(simulation, name)
-            for name in ["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"]
-        },
+def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
+    """Gaussian line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
+    standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
+    current_times = np.arange(step_count) * time_step + time_step / 2  # s
+    return current_peak * np.exp(
+        -((current_times - current_peak_time) ** 2) / (2 * standard_deviation**2)
     )
 
 
-# FDTD
-tic = time.time()
-time_stepping.run_simulation(
-    cell_size=delX,
-    time_step=delT,
-    vacuum_permeability=mu0,
-    vacuum_permittivity=eps0,
-    step_count=timeSteps,
-    grid_shape=(extend_dimX, extend_dimY, extend_dimZ),
-    domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
-    pml_layer_count=pml_size,
-    alpha_max=0.08,
-    first_ex_edge_with_pml_memory=1,
-    pml_grading_order=3,
-    pml_alpha_grading_order=1,
-    pml_kappa_max=1,
-    pml_sigma_max_factor=0.8,
-    conductivity=(sigma_sx, sigma_sy, sigma_sz),
-    relative_permittivity=(eps_infx, eps_infy, eps_infz),
-    face_types={face: "pml" for face in fdtd.face_names},
-    face_data={},
-    before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
-        step_count=timeSteps,
-        progress_interval=progress_interval,
-        snapshot_interval=snapshot_interval,
-        save_snapshot=save_fields,
-    ),
-    after_magnetic_update_hook=time_stepping.do_nothing_hook,
-    add_sources_hook=time_stepping.make_box_current_hook(
-        current_axis="x", box_indices=current_indices, current_series=g, cell_size=delX
-    ),
-)
+if __name__ == "__main__":
+    fdtd.reset_gpu()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs("results", exist_ok=True)
+    # no plots here (the cluster has no graphics): postprocess.py turns the data into ParaView files
 
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        (relative_permittivity,) * 3,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
 
-print("Elapsed time is %f seconds." % (time.time() - tic))
+    source_current = create_source(
+        step_count, time_step, current_peak, current_peak_time, current_fwhm
+    )
+    np.savez("results/source.npz", dt=time_step, g=source_current)
+    ground_conductivity = create_ground_conductivity(
+        soil_labels_file, soil_materials_file, domain.cell_size
+    )
+    conductivity = create_conductivity(
+        ground_conductivity, air_conductivity, domain.grid
+    )
 
-fdtd.reset_gpu()
+    tic = time.time()
+    time_stepping.run_simulation(
+        cell_size=domain.cell_size,
+        time_step=time_step,
+        vacuum_permeability=vacuum_permeability,
+        vacuum_permittivity=vacuum_permittivity,
+        step_count=step_count,
+        grid_shape=domain.grid.shape,
+        pml_layer_count=domain.pml_size,
+        alpha_max=alpha_max,
+        first_ex_edge_with_pml_memory=1,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
+        conductivity=conductivity,
+        relative_permittivity=(relative_permittivity,) * 3,
+        face_types=domain.grid.face_types,
+        face_data={},
+        before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
+            step_count=step_count,
+            progress_interval=progress_interval,
+            snapshot_interval=snapshot_interval,
+            save_snapshot=functools.partial(
+                snapshots.save_fields, output_folder="results"
+            ),
+        ),
+        after_magnetic_update_hook=time_stepping.do_nothing_hook,
+        add_sources_hook=time_stepping.make_box_current_hook(
+            current_axis=current_axis,
+            box_indices=current_indices,
+            current_series=source_current,
+            cell_size=domain.cell_size,
+        ),
+    )
+    print("Elapsed time is %f seconds." % (time.time() - tic))
 
+    fdtd.reset_gpu()
 
-print("Done!")
+    print("Done!")

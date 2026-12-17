@@ -1,5 +1,6 @@
 import os
 
+import domain
 import main
 import matplotlib
 import matplotlib.pyplot as plt
@@ -25,7 +26,7 @@ def error_contributions():
     shades = np.linspace(0.45, 0.85, len(main.space_refinements))
     field_colormaps = (plt.cm.Oranges, plt.cm.Blues)
     for space_refinement, shade in zip(main.space_refinements, shades):
-        cell_size = main.cell_size / space_refinement
+        cell_size = domain.cell_size / space_refinement
         time_steps = main.time_step / (factors * space_refinement)
         errors = np.array(
             [
