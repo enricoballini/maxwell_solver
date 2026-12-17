@@ -5,7 +5,7 @@ set -e
 headers="$HOME/Desktop/work/code/gprMax/build/python_headers"
 
 python3 -m venv --without-pip "$HOME/Desktop/work/code/gprMax/.venv"
-"$HOME/Desktop/work/code/venv/bin/python" -m pip --python "$HOME/Desktop/work/code/gprMax/.venv/bin/python" install pip
+"$(dirname "$0")/../../venv/bin/python" -m pip --python "$HOME/Desktop/work/code/gprMax/.venv/bin/python" install pip
 
 rm -rf "$headers"
 mkdir -p "$headers"

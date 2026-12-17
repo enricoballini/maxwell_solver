@@ -2,7 +2,7 @@
 clear
 
 set -e
-source "$HOME/Desktop/work/code/venv/bin/activate"
+source "$(dirname "$0")/../../venv/bin/activate"
 
 python -u "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_06_pml_across/gic_postprocess.py" pml_across
 python -u "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_06_pml_across/line_ramp_exact.py"

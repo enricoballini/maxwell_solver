@@ -2,7 +2,7 @@
 set -e -o pipefail
 cd "$(dirname "$0")"
 
-venv_directory="$HOME/Desktop/work/code/venv"
+venv_directory="$PWD/venv"
 
 if [ ! -e "$venv_directory" ]; then
     mkdir -p "$(dirname "$venv_directory")"

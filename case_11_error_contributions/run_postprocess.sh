@@ -2,5 +2,5 @@
 set -e
 cd "$(dirname "$0")"
 
-if [ -f "$HOME/Desktop/work/code/venv/bin/activate" ]; then source "$HOME/Desktop/work/code/venv/bin/activate"; fi
+if [ -f "../venv/bin/activate" ]; then source "../venv/bin/activate"; fi
 python -u postprocess.py
