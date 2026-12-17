@@ -155,9 +155,9 @@ def run(run_number, first_run_samples):
     samples, E_slices, B_slices = [], [], []
     distances = []  # ||E2 - E1||, ||B2 - B1||, ||E1||, ||B1||
 
-    def store_sample(sample, E, B):
-        if (sample - 1) % snapshot_interval == 0:
-            np.savez(f"results/fields_run{run_number}_{sample:04d}.npz", E=E, B=B)
+    def save_output(step, E, B):
+        if (step - 1) % snapshot_interval == 0:
+            np.savez(f"results/fields_run{run_number}_{step:04d}.npz", E=E, B=B)
         E_slices.append(E[:, slice_node_x])
         B_slices.append(B[:, slice_node_x])
         if first_run_samples is None:
@@ -165,7 +165,7 @@ def run(run_number, first_run_samples):
                 (E[(slice(None), *physical_region)], B[(slice(None), *physical_region)])
             )
         else:
-            first_E, first_B = first_run_samples[sample - 1]
+            first_E, first_B = first_run_samples[step - 1]
             distances.append(
                 [
                     np.linalg.norm(E[(slice(None), *physical_region)] - first_E),
@@ -175,13 +175,6 @@ def run(run_number, first_run_samples):
                 ]
             )
 
-    before_magnetic_update_hook, after_magnetic_update_hook = (
-        time_stepping.make_sampling_hooks(
-            sample_interval=1,
-            vacuum_permeability=vacuum_permeability,
-            store_sample=store_sample,
-        )
-    )
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         domain.cell_size,
@@ -213,9 +206,10 @@ def run(run_number, first_run_samples):
         relative_permittivity=(relative_permittivity,) * 3,
         face_types={face: "pml" for face in fdtd.face_names},
         face_data={},
-        before_magnetic_update_hook=before_magnetic_update_hook,
-        after_magnetic_update_hook=after_magnetic_update_hook,
         add_sources_hook=add_sources_hook,
+        progress_interval=step_count,
+        output_interval=1,
+        save_output=save_output,
     )
     print(
         f"grid {domain.grid_shape}, {step_count} steps, {time.time() - tic:.3e} s",

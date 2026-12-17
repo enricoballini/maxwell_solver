@@ -121,10 +121,8 @@ if __name__ == "__main__":
                 },
             ),
             add_sources_hook=time_stepping.do_nothing_hook,
-            step_count=main_reference.step_count,
             progress_interval=main_reference.progress_interval,
             storing_interval=storing_interval,
-            vacuum_permeability=main_reference.vacuum_permeability,
         )
     )
     np.save("results/E_reconstructed.npy", reconstructed_electric_fields)

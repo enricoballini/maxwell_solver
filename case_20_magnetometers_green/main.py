@@ -44,6 +44,7 @@ station_seed = 0
 # measurement times: equally spaced, the last one at the end of the time window
 measurement_count = 10  # n_times
 measurement_interval = step_count // measurement_count  # steps
+progress_interval = measurement_interval  # steps between two progress lines
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -210,7 +211,6 @@ def simulate(
     amplitude_series,
     sheet_node,
     measurement_interval,
-    vacuum_permeability,
 ):
     """One simulation with the sheet current of amplitude_series (step, shape).
 
@@ -218,21 +218,16 @@ def simulate(
     """
     electric_fields, magnetic_fields = [], []
 
-    def store_sample(sample_number, electric_field, magnetic_field):
+    def save_output(step, electric_field, magnetic_field):
         electric_fields.append(electric_field)
         magnetic_fields.append(magnetic_field)
 
-    before_magnetic_update_hook, after_magnetic_update_hook = (
-        time_stepping.make_sampling_hooks(
-            measurement_interval, vacuum_permeability, store_sample
-        )
-    )
     run_simulation(
-        before_magnetic_update_hook=before_magnetic_update_hook,
-        after_magnetic_update_hook=after_magnetic_update_hook,
         add_sources_hook=make_sheet_current_hook(
             shape_currents, amplitude_series, sheet_node
         ),
+        output_interval=measurement_interval,
+        save_output=save_output,
     )
     return np.array(electric_fields), np.array(magnetic_fields)
 
@@ -367,6 +362,7 @@ if __name__ == "__main__":
         relative_permittivity=(relative_permittivity,) * 3,
         face_types=domain.grid.face_types,
         face_data={},
+        progress_interval=progress_interval,
     )
     simulate_sheet_current = functools.partial(
         simulate,
@@ -374,7 +370,6 @@ if __name__ == "__main__":
         shape_currents,
         sheet_node=sheet_node,
         measurement_interval=measurement_interval,
-        vacuum_permeability=vacuum_permeability,
     )
 
     source_times = (np.arange(step_count) + 0.5) * time_step  # s, t_{n+1/2}

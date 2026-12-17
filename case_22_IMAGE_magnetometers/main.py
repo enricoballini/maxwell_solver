@@ -1,5 +1,4 @@
 # ruff: noqa: I001
-import functools
 import json
 import math
 import os
@@ -210,36 +209,6 @@ def choose_stations(station_positions, magnetic_field, grid):
     return inside & np.isfinite(magnetic_field).all(axis=(0, 2))
 
 
-def simulate(
-    run_simulation,
-    step_count,
-    sample_interval,
-    progress_interval,
-    vacuum_permeability,
-    store_sample,
-):
-    """One simulation with the hooks that sample E and B every sample_interval steps and print
-    the progress every progress_interval steps; store_sample(sample_number, E, B)."""
-    keep_previous_magnetic_field_hook, after_magnetic_update_hook = (
-        time_stepping.make_sampling_hooks(
-            sample_interval, vacuum_permeability, store_sample
-        )
-    )
-    report_progress_hook = time_stepping.make_progress_and_snapshot_hook(
-        step_count, progress_interval, progress_interval, time_stepping.do_nothing_hook
-    )
-
-    def before_magnetic_update_hook(simulation, step):
-        keep_previous_magnetic_field_hook(simulation, step)
-        report_progress_hook(simulation, step)
-
-    run_simulation(
-        before_magnetic_update_hook=before_magnetic_update_hook,
-        after_magnetic_update_hook=after_magnetic_update_hook,
-        add_sources_hook=time_stepping.do_nothing_hook,
-    )
-
-
 if __name__ == "__main__":
     fdtd.reset_gpu()
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -335,8 +304,23 @@ if __name__ == "__main__":
     assert (
         ground_surface_z_index == domain.ground_grid.shape[2] - 2
     )  # the wall of the top face
-    run_simulation = functools.partial(
-        time_stepping.run_simulation,
+
+    # 4. simulation, B at the stations and E on the surface plane at every sample
+    simulated_station_field = []
+    surface_electric_field = []
+
+    def save_output(step, electric_field, magnetic_field):
+        simulated_station_field.append(
+            interpolation.sample_stations(
+                magnetic_field,
+                station_positions,
+                ground_surface_z_index,
+                domain.cell_size,
+            )
+        )
+        surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
+
+    time_stepping.run_simulation(
         cell_size=domain.cell_size,
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
@@ -360,30 +344,10 @@ if __name__ == "__main__":
                 data_step_times, boundary_fields, 0.0, time_step
             )
         },
-    )
-
-    # 4. simulation, B at the stations and E on the surface plane at every sample
-    simulated_station_field = []
-    surface_electric_field = []
-
-    def store_sample(sample_number, electric_field, magnetic_field):
-        simulated_station_field.append(
-            interpolation.sample_stations(
-                magnetic_field,
-                station_positions,
-                ground_surface_z_index,
-                domain.cell_size,
-            )
-        )
-        surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
-
-    simulate(
-        run_simulation,
-        step_count,
-        sample_interval,
-        progress_interval,
-        vacuum_permeability,
-        store_sample,
+        add_sources_hook=time_stepping.do_nothing_hook,
+        progress_interval=progress_interval,
+        output_interval=sample_interval,
+        save_output=save_output,
     )
     np.savez(
         "results/stations.npz",

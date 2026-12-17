@@ -192,37 +192,23 @@ def make_sheet_current_hook(shape_currents, amplitude_series, current_sheet_z_in
 def simulate(
     run_simulation,
     add_sources_hook,
-    step_count,
     progress_interval,
     storing_interval,
-    vacuum_permeability,
 ):
     """One simulation, printing the progress every progress_interval steps. Returns E
     and B stored every storing_interval steps, both of shape (times, 3, *grid_shape).
     """
     electric_fields, magnetic_fields = [], []
 
-    def store_sample(sample_number, electric_field, magnetic_field):
+    def save_output(step, electric_field, magnetic_field):
         electric_fields.append(electric_field)
         magnetic_fields.append(magnetic_field)
 
-    keep_previous_magnetic_field_hook, after_magnetic_update_hook = (
-        time_stepping.make_sampling_hooks(
-            storing_interval, vacuum_permeability, store_sample
-        )
-    )
-    report_progress_hook = time_stepping.make_progress_and_snapshot_hook(
-        step_count, progress_interval, progress_interval, time_stepping.do_nothing_hook
-    )
-
-    def before_magnetic_update_hook(simulation, step):
-        keep_previous_magnetic_field_hook(simulation, step)
-        report_progress_hook(simulation, step)
-
     run_simulation(
-        before_magnetic_update_hook=before_magnetic_update_hook,
-        after_magnetic_update_hook=after_magnetic_update_hook,
         add_sources_hook=add_sources_hook,
+        progress_interval=progress_interval,
+        output_interval=storing_interval,
+        save_output=save_output,
     )
     return np.array(electric_fields), np.array(magnetic_fields)
 
@@ -318,10 +304,8 @@ if __name__ == "__main__":
             * np.ones(shape_count),
             current_sheet_z_index,
         ),
-        step_count=step_count,
         progress_interval=progress_interval,
         storing_interval=measurement_interval,
-        vacuum_permeability=vacuum_permeability,
     )
     np.save("results/E_reference.npy", reference_electric_fields)
     np.save("results/B_reference.npy", reference_magnetic_fields)

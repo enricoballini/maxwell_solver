@@ -1,5 +1,4 @@
 # ruff: noqa: I001
-import functools
 import json
 import math
 import os
@@ -9,7 +8,7 @@ import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.spatial import cKDTree
 from src import fdtd, time_stepping
-from utils import preprocess, snapshots
+from utils import preprocess
 
 from pdb import set_trace as st
 
@@ -55,7 +54,7 @@ projection_scale_factor = 1  # length factor at the center
 
 # output
 progress_interval = 1000  # steps
-snapshot_interval = 10_000  # steps
+output_interval = 10_000  # steps
 
 
 def nearest_data_point_indices(data_points, cell_size, node_shape):
@@ -175,6 +174,14 @@ if __name__ == "__main__":
         ground_conductivity, air_conductivity, domain.grid
     )
 
+    def save_output(step, E, B):
+        np.savez(
+            f"results/fields_{step:06d}.npz",
+            step=step,
+            E=E,
+            B=B,
+        )
+
     tic = time.time()
     time_stepping.run_simulation(
         cell_size=domain.cell_size,
@@ -194,21 +201,15 @@ if __name__ == "__main__":
         relative_permittivity=(relative_permittivity,) * 3,
         face_types=domain.grid.face_types,
         face_data={},
-        before_magnetic_update_hook=time_stepping.make_progress_and_snapshot_hook(
-            step_count=step_count,
-            progress_interval=progress_interval,
-            snapshot_interval=snapshot_interval,
-            save_snapshot=functools.partial(
-                snapshots.save_fields, output_folder="results"
-            ),
-        ),
-        after_magnetic_update_hook=time_stepping.do_nothing_hook,
         add_sources_hook=time_stepping.make_box_current_hook(
             current_axis=current_axis,
             box_indices=current_indices,
             current_series=source_current,
             cell_size=domain.cell_size,
         ),
+        progress_interval=progress_interval,
+        output_interval=output_interval,
+        save_output=save_output,
     )
     print("Elapsed time is %f seconds." % (time.time() - tic))
 

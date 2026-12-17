@@ -43,7 +43,7 @@ frames = []
 for n, file in enumerate(files):
     data = np.load(file)
     i = int(data["step"])
-    t = (i + 1) * source["dt"]  # step i (from 0) has advanced E from t = 0 to t = (i + 1) * dt
+    t = i * source["dt"]
     print(f"frame {n + 1}/{len(files)}: step {i}, t = {t:.3f} s", flush=True)
     plt.figure(figsize=(5, 8), layout="constrained")  # tall enough for two square maps with labels
     plt.subplot(2, 1, 1)
@@ -170,7 +170,7 @@ def write_paraview_files():
     for n, file in enumerate(files):
         fields = np.load(file)
         step = int(fields["step"])
-        t = (step + 1) * main.time_step
+        t = step * main.time_step
         print(f"ParaView snapshot {n + 1}/{len(files)}: step {step}, t = {t:.3f} s", flush=True)
         for name, node_offset in [("Ex", (0.5, 0, 0)), ("Ey", (0, 0.5, 0))]:
             file_name = f"steps/{name}_{step:06d}.vti"
@@ -183,7 +183,7 @@ def write_paraview_files():
             )
             time_steps[name].append((t, file_name))
         file_name = f"steps/line_current_{step:06d}.vtp"
-        vtk_files.write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), source_current[step])})
+        vtk_files.write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), source_current[step - 1])})
         time_steps["line_current"].append((t, file_name))
     for name, steps in time_steps.items():
         vtk_files.write_collection(f"results/paraview/{name}.pvd", steps)

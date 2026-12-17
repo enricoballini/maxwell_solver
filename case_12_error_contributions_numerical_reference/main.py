@@ -204,17 +204,10 @@ def run_refinement(space_refinement, time_refinement):
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
     E_samples, B_samples = [], []
 
-    def store_sample(sample, E, B):
+    def save_output(step, E, B):
         E_samples.append(E[error_region][:, 0])
         B_samples.append(B[error_region][:, 0])
 
-    before_magnetic_update_hook, after_magnetic_update_hook = (
-        time_stepping.make_sampling_hooks(
-            sample_interval=time_refinement,
-            vacuum_permeability=vacuum_permeability,
-            store_sample=store_sample,
-        )
-    )
     add_sources_hook = time_stepping.make_current_source_hook(
         source_current=source_current,
         current_positions=[
@@ -257,9 +250,10 @@ def run_refinement(space_refinement, time_refinement):
         relative_permittivity=(relative_permittivity,) * 3,
         face_types={face: "pml" for face in fdtd.face_names},
         face_data={},
-        before_magnetic_update_hook=before_magnetic_update_hook,
-        after_magnetic_update_hook=after_magnetic_update_hook,
         add_sources_hook=add_sources_hook,
+        progress_interval=refined_step_count,
+        output_interval=time_refinement,
+        save_output=save_output,
     )
     np.savez(
         f"results/run_space{space_refinement}_time{time_refinement}.npz",

@@ -34,8 +34,8 @@ cell_km = domain.cell_size / 1e3
 pml_size = domain.pml_size
 surface_index = pml_size + ground_conductivity.shape[2]
 vector_fields = {
-    "E": {"components": ["Ex", "Ey", "Ez"], "scale": 1e3, "node_offset": 0},
-    "B": {"components": ["Hx", "Hy", "Hz"], "scale": main.vacuum_permeability * 1e9, "node_offset": 0.5},
+    "E": {"scale": 1e3, "node_offset": 0},
+    "B": {"scale": 1e9, "node_offset": 0.5},
 }
 
 
@@ -155,7 +155,7 @@ def grid_planes(is_dual):
 
 
 files = sorted(glob.glob("results/fields_*.npz"))
-saved_shape = np.load(files[0])["Ex"].shape
+saved_shape = np.load(files[0])["E"].shape[1:]
 saved_with_pml = saved_shape[:2] == domain.grid.shape[:2]
 domain_shape = [n - 2 * pml_size for n in saved_shape] if saved_with_pml else list(saved_shape)
 extended_shape = [n + 2 * pml_size for n in domain_shape]
@@ -192,16 +192,16 @@ time_steps = {"E": [], "B": [], "line_current": []}
 for n, file in enumerate(files):
     fields = np.load(file)
     step = int(fields["step"])
-    t = (step + 1) * main.time_step
+    t = step * main.time_step
     print(f"snapshot {n + 1}/{len(files)}: step {step}, t = {t:.3f} s", flush=True)
     for name, field in vector_fields.items():
-        values = np.stack([fields[component] for component in field["components"]], axis=-1) * field["scale"]
+        values = np.moveaxis(fields[name], 0, -1) * field["scale"]
         node = first_saved_node + field["node_offset"]
         file_name = f"steps/{name}_{step:06d}.vti"
         write_image_data(f"results/paraview/{file_name}", values.shape[:3], position_km(node, node, node), {name: values, "pml": in_pml[saved_nodes]})
         time_steps[name].append((t, file_name))
     file_name = f"steps/line_current_{step:06d}.vtp"
-    write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), source_current[step])})
+    write_polylines(f"results/paraview/{file_name}", [line_points], point_arrays={"current": np.full(len(line_points), source_current[step - 1])})
     time_steps["line_current"].append((t, file_name))
 
 for name, steps in time_steps.items():

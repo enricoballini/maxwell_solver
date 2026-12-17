@@ -57,31 +57,36 @@ def create_materials(grid_shape):
     return conductivity, relative_permittivity
 
 
-def run_box(
-    simulation_grid, face_data, materials, add_sources_hook, after_magnetic_update_hook
-):
-    time_stepping.run_simulation(
-        cell_size=cell_size,
-        time_step=time_step,
-        vacuum_permeability=vacuum_permeability,
-        vacuum_permittivity=vacuum_permittivity,
-        step_count=step_count,
-        grid_shape=simulation_grid.shape,
-        pml_layer_count=simulation_grid.pml_layer_count,
+def run_box(simulation_grid, face_data, materials, add_sources_hook, keep_fields):
+    """The time loop of run_simulation; keep_fields(simulation, n) sees E^n, H^{n+1/2}."""
+    simulation = fdtd.create_simulation()
+    fdtd.set_vacuum(simulation, vacuum_permeability, vacuum_permittivity)
+    fdtd.set_pml(
+        simulation,
+        layer_count=simulation_grid.pml_layer_count,
         alpha_max=1e-8,
         first_ex_edge_with_pml_memory=0,
-        pml_grading_order=3,
-        pml_alpha_grading_order=1,
-        pml_kappa_max=1,
-        pml_sigma_max_factor=0.8,
-        conductivity=materials[0],
-        relative_permittivity=materials[1],
-        face_types=simulation_grid.face_types,
-        face_data=face_data,
-        before_magnetic_update_hook=time_stepping.do_nothing_hook,
-        after_magnetic_update_hook=after_magnetic_update_hook,
-        add_sources_hook=add_sources_hook,
+        grading_order=3,
+        alpha_grading_order=1,
+        kappa_max=1,
+        sigma_max_factor=0.8,
     )
+    fdtd.set_boundary_conditions(simulation, simulation_grid.face_types)
+    fdtd.set_grid(simulation, cell_size, time_step, simulation_grid.shape)
+    for axis, conductivity, relative_permittivity in zip("xyz", *materials):
+        fdtd.set_conductivity(simulation, axis, conductivity)
+        fdtd.set_relative_permittivity(simulation, axis, relative_permittivity)
+    fdtd.prepare_time_stepping(simulation)
+    for step in range(step_count + 1):
+        fdtd.update_magnetic_field(simulation)
+        time_stepping.update_bc_magnetic_field(simulation, face_data, step)
+        keep_fields(simulation, step)
+        if step == step_count:
+            break
+        fdtd.update_electric_field(simulation)
+        time_stepping.update_bc_electric_field(simulation)
+        add_sources_hook(simulation, step)
+    fdtd.delete_simulation(simulation)
 
 
 def create_source_hook(position, current_axis, pulse):
