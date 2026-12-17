@@ -1,33 +1,40 @@
 """The leapfrog time loop."""
 
 import time
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 from src import fdtd
+from utils.grid import Grid
+
+NumberOrArray = float | np.ndarray
 
 
 def run_simulation(
-    cell_size,
-    time_step,
-    vacuum_permeability,
-    vacuum_permittivity,
-    step_count,
-    grid_shape,
-    pml_layer_count,
-    alpha_max,
-    first_ex_edge_with_pml_memory,
-    pml_grading_order,
-    pml_alpha_grading_order,
-    pml_kappa_max,
-    pml_sigma_max_factor,
-    conductivity,
-    relative_permittivity,
-    boundary_condition_per_face,
-    face_data,
-    add_sources_hook,
-    steps_between_progress_prints,
-    steps_between_output_saves,
-    save_output,
+    vacuum_permeability: float,
+    vacuum_permittivity: float,
+    conductivity: tuple[NumberOrArray, NumberOrArray, NumberOrArray],
+    relative_permittivity: tuple[NumberOrArray, NumberOrArray, NumberOrArray],
+    add_sources_hook: Callable[[Any, int], None],
+    #
+    grid: Grid,
+    time_step: float,
+    step_count: int,
+    boundary_condition_data_per_face: dict[
+        str, Callable[[int], tuple[np.ndarray, np.ndarray]]
+    ],
+    #
+    first_ex_edge_with_pml_memory: int,
+    alpha_max: float,
+    pml_grading_order: float,
+    pml_alpha_grading_order: float,
+    pml_kappa_max: float,
+    pml_sigma_max_factor: float,
+    #
+    steps_between_progress_prints: int,
+    steps_between_output_saves: int,
+    save_output: Callable[[int, np.ndarray, np.ndarray], None],
 ):
     """Leapfrog over n = 0 ... step_count: step_count + 1 H updates, step_count E updates.
 
@@ -37,26 +44,32 @@ def run_simulation(
 
     Sources: add_sources_hook(simulation, n) adds J^{n+1/2} after the E update.
 
-    Faces:
-    - boundary_condition_per_face: each name in fdtd.face_names -> "pml" or "pmc"
-    - face_data: each "pmc" face -> data(n), its tangential H (A/m) at t_{n+1/2}
-    - a "pml" face adds pml_layer_count node layers, a "pmc" face one
+    Grid: utils.grid.Grid, with the cell size, the nodes along each axis and the boundary
+    condition of each face, "pml" (adds grid.pml_layer_count node layers) or "pmc" (one layer).
+
+    Boundary condition data: each "pmc" face -> function of the step n returning its tangential H (A/m) at t_{n+1/2}
 
     Materials: conductivity (S/m) and relative_permittivity, one per axis, each a
     number or an array on the grid.
 
     PML profile: sigma and kappa grow as depth^pml_grading_order up to
-    sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 cell_size) and
+    sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 grid.cell_size) and
     pml_kappa_max; alpha as depth^pml_alpha_grading_order up to alpha_max (S/m).
     """
-    pmc_faces = [name for name in fdtd.face_names if boundary_condition_per_face[name] == "pmc"]
-    if set(face_data) != set(pmc_faces):
-        raise ValueError(f"face_data: one function for each PMC face, {pmc_faces}")
+    pmc_faces = [
+        name
+        for name in fdtd.face_names
+        if grid.boundary_condition_per_face[name] == "pmc"
+    ]
+    if set(boundary_condition_data_per_face) != set(pmc_faces):
+        raise ValueError(
+            f"boundary_condition_data_per_face: one function for each PMC face, {pmc_faces}"
+        )
     simulation = fdtd.create_simulation()
     fdtd.set_vacuum(simulation, vacuum_permeability, vacuum_permittivity)
     fdtd.set_pml(
         simulation,
-        pml_layer_count,
+        grid.pml_layer_count,
         alpha_max,
         first_ex_edge_with_pml_memory,
         pml_grading_order,
@@ -64,8 +77,8 @@ def run_simulation(
         pml_kappa_max,
         pml_sigma_max_factor,
     )
-    fdtd.set_boundary_conditions(simulation, boundary_condition_per_face)
-    fdtd.set_grid(simulation, cell_size, time_step, grid_shape)
+    fdtd.set_boundary_conditions(simulation, grid.boundary_condition_per_face)
+    fdtd.set_grid(simulation, grid.cell_size, time_step, grid.shape)
     for axis, axis_conductivity, axis_relative_permittivity in zip(
         "xyz", conductivity, relative_permittivity
     ):
@@ -83,7 +96,7 @@ def run_simulation(
         if is_output_step:
             previous_H = read_vector_field(simulation, "H")  # H^{n-1/2}
         fdtd.update_magnetic_field(simulation)
-        update_bc_magnetic_field(simulation, face_data, step)
+        update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step)
         if is_output_step:
             E = read_vector_field(simulation, "E")
             next_H = read_vector_field(simulation, "H")  # H^{n+1/2}
@@ -97,10 +110,10 @@ def run_simulation(
     fdtd.delete_simulation(simulation)
 
 
-def update_bc_magnetic_field(simulation, face_data, step):
+def update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step):
     """PML correction of H^{n+1/2}, then the given tangential H on the PMC faces."""
     fdtd.add_pml_correction_to_magnetic_field(simulation)
-    for face, data in face_data.items():
+    for face, data in boundary_condition_data_per_face.items():
         fdtd.set_tangential_magnetic_field(simulation, face, *data(step))
 
 

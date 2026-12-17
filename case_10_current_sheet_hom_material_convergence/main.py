@@ -7,6 +7,7 @@ import numpy as np
 from scipy.special import i0e, i1e
 from src import fdtd, time_stepping
 from utils import preprocess
+from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
 
@@ -202,17 +203,30 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
     refined_time_step = time_step / time_refinement
     refined_step_count = step_count * time_refinement
     refined_grid_shape = domain.grid_shape(space_refinement)
+    refined_grid = Grid(
+        cell_size=refined_cell_size,
+        domain_xyz_lengths=tuple(
+            (n - 2 * domain.pml_layer_count) * refined_cell_size for n in refined_grid_shape
+        ),
+        boundary_condition_x_low="pml",
+        boundary_condition_x_high="pml",
+        boundary_condition_y_low="pml",
+        boundary_condition_y_high="pml",
+        boundary_condition_z_low="pml",
+        boundary_condition_z_high="pml",
+        pml_layer_count=domain.pml_layer_count,
+    )
     assert (sheet_z / refined_cell_size).is_integer(), "sheet not on J_x nodes"
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
-    E_samples, B_samples = [], []
+    electric_field_samples, magnetic_field_samples = [], []
 
-    def save_output(step, E, B):
-        E_samples.append(E[error_region][:, 0])
-        B_samples.append(B[error_region][:, 0])
+    def save_output(time_step_idx, electric_field, magnetic_field):
+        electric_field_samples.append(electric_field[error_region][:, 0])
+        magnetic_field_samples.append(magnetic_field[error_region][:, 0])
         if save_full_fields:
-            sample = step // time_refinement
+            sample = time_step_idx // time_refinement
             np.savez(
-                f"results/fields_space{space_refinement}_{sample:04d}.npz", E=E, B=B
+                f"results/fields_space{space_refinement}_{sample:04d}.npz", E=electric_field, B=magnetic_field
             )
 
     add_sources_hook = time_stepping.make_current_source_hook(
@@ -240,32 +254,29 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
     )
     tic = time.time()
     time_stepping.run_simulation(
-        cell_size=refined_cell_size,
-        time_step=refined_time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
+        conductivity=(conductivity,) * 3,
+        relative_permittivity=(relative_permittivity,) * 3,
+        add_sources_hook=add_sources_hook,
+        grid=refined_grid,
+        time_step=refined_time_step,
         step_count=refined_step_count,
-        grid_shape=refined_grid_shape,
-        pml_layer_count=domain.pml_layer_count,
-        alpha_max=alpha_max,
+        boundary_condition_data_per_face={},
         first_ex_edge_with_pml_memory=0,
+        alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        conductivity=(conductivity,) * 3,
-        relative_permittivity=(relative_permittivity,) * 3,
-        boundary_condition_per_face={face: "pml" for face in fdtd.face_names},
-        face_data={},
-        add_sources_hook=add_sources_hook,
         steps_between_progress_prints=refined_step_count,
         steps_between_output_saves=time_refinement,
         save_output=save_output,
     )
     np.savez(
         f"results/run_space{space_refinement}_time{time_refinement}.npz",
-        E=E_samples,
-        B=B_samples,
+        E=electric_field_samples,
+        B=magnetic_field_samples,
     )
     print(
         f"cell size {refined_cell_size:.3e} m, "
@@ -274,7 +285,7 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
         f"{time.time() - tic:.3e} s",
         flush=True,
     )
-    return np.stack([E_samples, B_samples], axis=1)
+    return np.stack([electric_field_samples, magnetic_field_samples], axis=1)
 
 
 if __name__ == "__main__":

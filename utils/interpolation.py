@@ -158,7 +158,7 @@ def create_boundary_fields(
 
 
 def make_boundary_data(data_times, boundary_fields, ramp_start_time, time_step):
-    """face_data function of the top face: H_x, H_y (A/m) at t_{n+1/2} = (n + 1/2) time_step,
+    """boundary_condition_data_per_face function of the top face: H_x, H_y (A/m) at t_{n+1/2} = (n + 1/2) time_step,
     from the data at data_times (s) and the ramp from ramp_start_time (s)."""
 
     def boundary_data(step):

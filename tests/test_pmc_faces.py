@@ -57,7 +57,7 @@ def create_materials(grid_shape):
     return conductivity, relative_permittivity
 
 
-def run_box(simulation_grid, face_data, materials, add_sources_hook, keep_fields):
+def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_sources_hook, keep_fields):
     """The time loop of run_simulation; keep_fields(simulation, n) sees E^n, H^{n+1/2}."""
     simulation = fdtd.create_simulation()
     fdtd.set_vacuum(simulation, vacuum_permeability, vacuum_permittivity)
@@ -79,7 +79,7 @@ def run_box(simulation_grid, face_data, materials, add_sources_hook, keep_fields
     fdtd.prepare_time_stepping(simulation)
     for step in range(step_count + 1):
         fdtd.update_magnetic_field(simulation)
-        time_stepping.update_bc_magnetic_field(simulation, face_data, step)
+        time_stepping.update_bc_magnetic_field(simulation, boundary_condition_data_per_face, step)
         keep_fields(simulation, step)
         if step == step_count:
             break

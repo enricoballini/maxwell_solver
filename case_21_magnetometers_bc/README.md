@@ -45,7 +45,7 @@ results can be compared:
 
 ## How the boundary condition is set
 
-`run_simulation(boundary_condition_per_face, face_data)`: `face_data["z_high"](n)` gives $H_x$, $H_y$ on the plane $k_g + 1/2$ at
+`run_simulation(boundary_condition_per_face, boundary_condition_data_per_face)`: `boundary_condition_data_per_face["z_high"](n)` gives $H_x$, $H_y$ on the plane $k_g + 1/2$ at
 $t_{n+1/2}$, written after every update of $\mathbf H$, so the update of $E_x$, $E_y$ on the surface plane $k_g$ sees the data.
 The rest of the ground uses nothing above that plane. Test: `tests/test_pmc_faces.py` (a box truncated with PMC faces,
 driven by the exact data of a larger run, reproduces it with error 0).

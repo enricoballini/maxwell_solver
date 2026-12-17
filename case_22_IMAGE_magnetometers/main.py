@@ -308,7 +308,7 @@ if __name__ == "__main__":
     simulated_station_field = []
     surface_electric_field = []
 
-    def save_output(step, electric_field, magnetic_field):
+    def save_output(time_step_idx, electric_field, magnetic_field):
         simulated_station_field.append(
             interpolation.sample_stations(
                 magnetic_field,
@@ -320,30 +320,27 @@ if __name__ == "__main__":
         surface_electric_field.append(electric_field[:2, :, :, ground_surface_z_index])
 
     time_stepping.run_simulation(
-        cell_size=domain.cell_size,
-        time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
-        step_count=step_count,
-        grid_shape=domain.ground_grid.shape,
-        pml_layer_count=domain.pml_size,
-        alpha_max=alpha_max,
-        first_ex_edge_with_pml_memory=0,
-        pml_grading_order=pml_grading_order,
-        pml_alpha_grading_order=pml_alpha_grading_order,
-        pml_kappa_max=pml_kappa_max,
-        pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=create_conductivity(
             ground_conductivity, air_conductivity, domain.ground_grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        boundary_condition_per_face=domain.ground_grid.boundary_condition_per_face,
-        face_data={
+        add_sources_hook=time_stepping.do_nothing_hook,
+        grid=domain.ground_grid,
+        time_step=time_step,
+        step_count=step_count,
+        boundary_condition_data_per_face={
             "z_high": interpolation.make_boundary_data(
                 data_step_times, boundary_fields, 0.0, time_step
             )
         },
-        add_sources_hook=time_stepping.do_nothing_hook,
+        first_ex_edge_with_pml_memory=0,
+        alpha_max=alpha_max,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
         steps_between_progress_prints=steps_between_progress_prints,
         steps_between_output_saves=sample_interval,
         save_output=save_output,

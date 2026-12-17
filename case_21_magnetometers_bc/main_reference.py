@@ -197,11 +197,11 @@ def simulate(
     """One simulation, printing the progress every steps_between_progress_prints steps. Returns E
     and B stored every storing_interval steps, both of shape (times, 3, *grid_shape).
     """
-    electric_fields, magnetic_fields = [], []
+    electric_field_samples, magnetic_field_samples = [], []
 
-    def save_output(step, electric_field, magnetic_field):
-        electric_fields.append(electric_field)
-        magnetic_fields.append(magnetic_field)
+    def save_output(time_step_idx, electric_field, magnetic_field):
+        electric_field_samples.append(electric_field)
+        magnetic_field_samples.append(magnetic_field)
 
     run_simulation(
         add_sources_hook=add_sources_hook,
@@ -209,7 +209,7 @@ def simulate(
         steps_between_output_saves=storing_interval,
         save_output=save_output,
     )
-    return np.array(electric_fields), np.array(magnetic_fields)
+    return np.array(electric_field_samples), np.array(magnetic_field_samples)
 
 
 def choose_station_nodes(station_count, station_seed, grid):
@@ -226,19 +226,17 @@ def choose_station_nodes(station_count, station_seed, grid):
 
 run_simulation = functools.partial(
     time_stepping.run_simulation,
-    cell_size=domain_reference.cell_size,
-    time_step=time_step,
     vacuum_permeability=vacuum_permeability,
     vacuum_permittivity=vacuum_permittivity,
+    relative_permittivity=(relative_permittivity,) * 3,
+    time_step=time_step,
     step_count=step_count,
-    pml_layer_count=domain_reference.pml_size,
-    alpha_max=alpha_max,
     first_ex_edge_with_pml_memory=0,
+    alpha_max=alpha_max,
     pml_grading_order=pml_grading_order,
     pml_alpha_grading_order=pml_alpha_grading_order,
     pml_kappa_max=pml_kappa_max,
     pml_sigma_max_factor=pml_sigma_max_factor,
-    relative_permittivity=(relative_permittivity,) * 3,
 )
 
 
@@ -289,12 +287,11 @@ if __name__ == "__main__":
     reference_electric_fields, reference_magnetic_fields = simulate(
         run_simulation=functools.partial(
             run_simulation,
-            grid_shape=domain_reference.reference_grid.shape,
             conductivity=create_conductivity(
                 ground_conductivity, air_conductivity, domain_reference.reference_grid
             ),
-            boundary_condition_per_face=domain_reference.reference_grid.boundary_condition_per_face,
-            face_data={},
+            grid=domain_reference.reference_grid,
+            boundary_condition_data_per_face={},
         ),
         add_sources_hook=make_sheet_current_hook(
             shape_currents,

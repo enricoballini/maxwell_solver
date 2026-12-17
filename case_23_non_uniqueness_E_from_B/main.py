@@ -6,6 +6,7 @@ import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, time_stepping
 from utils import preprocess
+from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
 
@@ -151,24 +152,24 @@ def run(run_number, first_run_samples):
                     simulation, "xyz"[component], (0, 0, 0), gradient_current[component]
                 )
 
-    samples, E_slices, B_slices = [], [], []
+    samples, electric_field_slices, magnetic_field_slices = [], [], []
     distances = []  # ||E2 - E1||, ||B2 - B1||, ||E1||, ||B1||
 
-    def save_output(step, E, B):
-        if (step - 1) % snapshot_interval == 0:
-            np.savez(f"results/fields_run{run_number}_{step:04d}.npz", E=E, B=B)
-        E_slices.append(E[:, slice_node_x])
-        B_slices.append(B[:, slice_node_x])
+    def save_output(time_step_idx, electric_field, magnetic_field):
+        if (time_step_idx - 1) % snapshot_interval == 0:
+            np.savez(f"results/fields_run{run_number}_{time_step_idx:04d}.npz", E=electric_field, B=magnetic_field)
+        electric_field_slices.append(electric_field[:, slice_node_x])
+        magnetic_field_slices.append(magnetic_field[:, slice_node_x])
         if first_run_samples is None:
             samples.append(
-                (E[(slice(None), *physical_region)], B[(slice(None), *physical_region)])
+                (electric_field[(slice(None), *physical_region)], magnetic_field[(slice(None), *physical_region)])
             )
         else:
-            first_E, first_B = first_run_samples[step - 1]
+            first_E, first_B = first_run_samples[time_step_idx - 1]
             distances.append(
                 [
-                    np.linalg.norm(E[(slice(None), *physical_region)] - first_E),
-                    np.linalg.norm(B[(slice(None), *physical_region)] - first_B),
+                    np.linalg.norm(electric_field[(slice(None), *physical_region)] - first_E),
+                    np.linalg.norm(magnetic_field[(slice(None), *physical_region)] - first_B),
                     np.linalg.norm(first_E),
                     np.linalg.norm(first_B),
                 ]
@@ -186,26 +187,36 @@ def run(run_number, first_run_samples):
         vacuum_permeability,
         vacuum_permittivity,
     )
+    grid = Grid(
+        cell_size=domain.cell_size,
+        domain_xyz_lengths=tuple(
+            (n - 2 * domain.pml_layer_count) * domain.cell_size for n in domain.grid_shape
+        ),
+        boundary_condition_x_low="pml",
+        boundary_condition_x_high="pml",
+        boundary_condition_y_low="pml",
+        boundary_condition_y_high="pml",
+        boundary_condition_z_low="pml",
+        boundary_condition_z_high="pml",
+        pml_layer_count=domain.pml_layer_count,
+    )
     tic = time.time()
     time_stepping.run_simulation(
-        cell_size=domain.cell_size,
-        time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
+        conductivity=(conductivity,) * 3,
+        relative_permittivity=(relative_permittivity,) * 3,
+        add_sources_hook=add_sources_hook,
+        grid=grid,
+        time_step=time_step,
         step_count=step_count,
-        grid_shape=domain.grid_shape,
-        pml_layer_count=domain.pml_layer_count,
-        alpha_max=alpha_max,
+        boundary_condition_data_per_face={},
         first_ex_edge_with_pml_memory=0,
+        alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
-        conductivity=(conductivity,) * 3,
-        relative_permittivity=(relative_permittivity,) * 3,
-        boundary_condition_per_face={face: "pml" for face in fdtd.face_names},
-        face_data={},
-        add_sources_hook=add_sources_hook,
         steps_between_progress_prints=step_count,
         steps_between_output_saves=1,
         save_output=save_output,
@@ -215,8 +226,8 @@ def run(run_number, first_run_samples):
         flush=True,
     )
     results = {
-        "E_slices": np.array(E_slices),
-        "B_slices": np.array(B_slices),
+        "E_slices": np.array(electric_field_slices),
+        "B_slices": np.array(magnetic_field_slices),
         "potential_gradient_norm": l2_norm(potential_gradient),
         "physical_node_ranges": np.array(
             [[axis.start, axis.stop] for axis in physical_region]

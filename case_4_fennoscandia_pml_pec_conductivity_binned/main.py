@@ -90,6 +90,15 @@ def create_source(step_count, time_step):
     )
 
 
+def save_output(time_step_idx, electric_field, magnetic_field):
+    np.savez(
+        f"results/fields_{time_step_idx:06d}.npz",
+        step=time_step_idx,
+        E=electric_field,
+        B=magnetic_field,
+    )
+
+
 if __name__ == "__main__":
     fdtd.reset_gpu()
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -118,39 +127,28 @@ if __name__ == "__main__":
         ground_conductivity, air_conductivity, domain.grid
     )
 
-    def save_output(step, E, B):
-        np.savez(
-            f"results/fields_{step:06d}.npz",
-            step=step,
-            E=E,
-            B=B,
-        )
-
     tic = time.time()
     time_stepping.run_simulation(
-        cell_size=domain.cell_size,
-        time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
-        step_count=step_count,
-        grid_shape=domain.grid.shape,
-        pml_layer_count=domain.pml_size,
-        alpha_max=alpha_max,
-        first_ex_edge_with_pml_memory=0,
-        pml_grading_order=pml_grading_order,
-        pml_alpha_grading_order=pml_alpha_grading_order,
-        pml_kappa_max=pml_kappa_max,
-        pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        boundary_condition_per_face=domain.grid.boundary_condition_per_face,
-        face_data={},
         add_sources_hook=time_stepping.make_box_current_hook(
             current_axis=current_axis,
             box_indices=current_indices,
             current_series=source_current,
             cell_size=domain.cell_size,
         ),
+        grid=domain.grid,
+        time_step=time_step,
+        step_count=step_count,
+        boundary_condition_data_per_face={},
+        first_ex_edge_with_pml_memory=0,
+        alpha_max=alpha_max,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
         steps_between_progress_prints=steps_between_progress_prints,
         steps_between_output_saves=steps_between_output_saves,
         save_output=save_output,

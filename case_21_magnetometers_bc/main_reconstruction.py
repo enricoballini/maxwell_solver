@@ -104,14 +104,13 @@ if __name__ == "__main__":
         main_reference.simulate(
             run_simulation=functools.partial(
                 main_reference.run_simulation,
-                grid_shape=ground_grid.shape,
                 conductivity=main_reference.create_conductivity(
                     ground_conductivity,
                     main_reference.air_conductivity,
                     ground_grid,
                 ),
-                boundary_condition_per_face=ground_grid.boundary_condition_per_face,
-                face_data={
+                grid=ground_grid,
+                boundary_condition_data_per_face={
                     "z_high": interpolation.make_boundary_data(
                         main_reference.measurement_times,
                         boundary_fields,

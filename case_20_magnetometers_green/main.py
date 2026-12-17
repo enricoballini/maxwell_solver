@@ -215,11 +215,11 @@ def simulate(
 
     Returns E and B at the measurement times, both of shape (times, 3, *grid_shape).
     """
-    electric_fields, magnetic_fields = [], []
+    electric_field_samples, magnetic_field_samples = [], []
 
-    def save_output(step, electric_field, magnetic_field):
-        electric_fields.append(electric_field)
-        magnetic_fields.append(magnetic_field)
+    def save_output(time_step_idx, electric_field, magnetic_field):
+        electric_field_samples.append(electric_field)
+        magnetic_field_samples.append(magnetic_field)
 
     run_simulation(
         add_sources_hook=make_sheet_current_hook(
@@ -228,7 +228,7 @@ def simulate(
         steps_between_output_saves=measurement_interval,
         save_output=save_output,
     )
-    return np.array(electric_fields), np.array(magnetic_fields)
+    return np.array(electric_field_samples), np.array(magnetic_field_samples)
 
 
 def choose_station_nodes(station_count, station_seed, grid):
@@ -342,25 +342,22 @@ if __name__ == "__main__":
 
     run_simulation = functools.partial(
         time_stepping.run_simulation,
-        cell_size=domain.cell_size,
-        time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
-        step_count=step_count,
-        grid_shape=domain.grid.shape,
-        pml_layer_count=domain.pml_size,
-        alpha_max=alpha_max,
-        first_ex_edge_with_pml_memory=0,
-        pml_grading_order=pml_grading_order,
-        pml_alpha_grading_order=pml_alpha_grading_order,
-        pml_kappa_max=pml_kappa_max,
-        pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=create_conductivity(
             ground_conductivity, air_conductivity, domain.grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        boundary_condition_per_face=domain.grid.boundary_condition_per_face,
-        face_data={},
+        grid=domain.grid,
+        time_step=time_step,
+        step_count=step_count,
+        boundary_condition_data_per_face={},
+        first_ex_edge_with_pml_memory=0,
+        alpha_max=alpha_max,
+        pml_grading_order=pml_grading_order,
+        pml_alpha_grading_order=pml_alpha_grading_order,
+        pml_kappa_max=pml_kappa_max,
+        pml_sigma_max_factor=pml_sigma_max_factor,
         steps_between_progress_prints=steps_between_progress_prints,
     )
     simulate_sheet_current = functools.partial(
