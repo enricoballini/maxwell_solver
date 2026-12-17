@@ -166,9 +166,7 @@ if __name__ == "__main__":
     )
     for first_step_idx in range(0, step_count, steps_between_output_saves):
         last_step_idx = first_step_idx + steps_between_output_saves
-        electric_field, magnetic_field = solver.advance(
-            simulation, first_step_idx, last_step_idx
-        )
+        electric_field, magnetic_field = solver.advance_n_timestep(simulation, steps_between_output_saves)
         save_output(last_step_idx, electric_field, magnetic_field)
         print(f"step {last_step_idx}/{step_count}, elapsed {time.time() - tic:.1f} s", flush=True)
     solver.delete_simulation(simulation)

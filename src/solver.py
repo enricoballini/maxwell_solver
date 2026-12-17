@@ -1,4 +1,4 @@
-"""The leapfrog solver: create_simulation, then advance as often as needed."""
+"""The leapfrog solver: create_simulation, then advance_n_timestep as often as needed."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,9 +11,9 @@ from utils.grid import Grid
 NumberOrArray = float | np.ndarray
 
 
-@dataclass(frozen=True)
+@dataclass
 class Simulation:
-    """What advance needs besides the solver handle: the data of create_simulation."""
+    """The solver handle, the data of create_simulation and the step the simulation is at."""
 
     handle: Any
     time_step: float
@@ -24,6 +24,7 @@ class Simulation:
     source_current: Callable[[np.ndarray, float], np.ndarray] | None
     source_node_positions: np.ndarray | None
     add_sources_hook: Callable[[Any, int], None] | None
+    step_idx: int = 0  # the simulation is at t_n, n = step_idx; advance_n_timestep changes it
 
 
 def create_simulation(
@@ -50,8 +51,8 @@ def create_simulation(
     """Simulation at step 0: E^0 = 0, H^{1/2} after the first update of H.
 
     Leapfrog: step n updates H to H^{n+1/2}, then E to E^{n+1}, then adds the sources J^{n+1/2}.
-    advance(simulation, first_step_idx, last_step_idx) does the steps in between and returns the
-    fields at last_step_idx; call delete_simulation at the end.
+    advance_n_timestep(simulation, n) does the next n steps and returns the fields at the new
+    step; call delete_simulation at the end.
 
     Sources, both optional, added after the E update of each step:
     source_current(position, time) -> J (A/m^2), as one would write it on paper. position
@@ -116,14 +117,16 @@ def create_simulation(
     )
 
 
-def advance(
-    simulation: Simulation, first_step_idx: int, last_step_idx: int
+def advance_n_timestep(
+    simulation: Simulation, n: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Advances from step first_step_idx to step last_step_idx, the steps already done.
+    """Advances the simulation by n steps, from step simulation.step_idx.
 
-    Returns E (V/m) and B (T) at t_n = n time_step, n = last_step_idx, arrays indexed
-    (component, i, j, k), with B = mu_0 (H^{n-1/2} + H^{n+1/2}) / 2.
+    Returns E (V/m) and B (T) at t_m = m time_step, m = the new simulation.step_idx, arrays
+    indexed (component, i, j, k), with B = mu_0 (H^{m-1/2} + H^{m+1/2}) / 2.
     """
+    first_step_idx = simulation.step_idx
+    last_step_idx = first_step_idx + n
     handle = simulation.handle
     for step in range(first_step_idx, last_step_idx):
         fdtd.update_electric_field(handle)  # E^{step+1}
@@ -138,6 +141,7 @@ def advance(
         update_bc_magnetic_field(
             handle, simulation.boundary_condition_data_per_face, step + 1
         )
+    simulation.step_idx = last_step_idx
     E = read_vector_field(handle, "E")
     next_H = read_vector_field(handle, "H")  # H^{last_step_idx+1/2}
     B = simulation.vacuum_permeability * (previous_H + next_H) / 2

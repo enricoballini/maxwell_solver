@@ -85,7 +85,7 @@ if __name__ == "__main__":
     )
     for first_step_idx in range(0, step_count, steps_between_output_saves):
         last_step_idx = first_step_idx + steps_between_output_saves
-        E, B = solver.advance(simulation, first_step_idx, last_step_idx)
+        E, B = solver.advance_n_timestep(simulation, steps_between_output_saves)
         np.savez(
             f"results/fields_{last_step_idx:06d}.npz", step=last_step_idx, E=E, B=B
         )

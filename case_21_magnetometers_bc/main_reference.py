@@ -195,9 +195,7 @@ def simulate(create_simulation, add_sources_hook, storing_interval):
     electric_field_samples, magnetic_field_samples = [], []
     for first_step_idx in range(0, step_count, storing_interval):
         last_step_idx = first_step_idx + storing_interval
-        electric_field, magnetic_field = solver.advance(
-            simulation, first_step_idx, last_step_idx
-        )
+        electric_field, magnetic_field = solver.advance_n_timestep(simulation, storing_interval)
         electric_field_samples.append(electric_field)
         magnetic_field_samples.append(magnetic_field)
         print(f"step {last_step_idx}/{step_count}", flush=True)

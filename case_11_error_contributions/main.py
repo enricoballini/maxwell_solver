@@ -246,9 +246,7 @@ def run_refinement(space_refinement, time_refinement):
     )
     for first_step_idx in range(0, refined_step_count, time_refinement):
         last_step_idx = first_step_idx + time_refinement
-        electric_field, magnetic_field = solver.advance(
-            simulation, first_step_idx, last_step_idx
-        )
+        electric_field, magnetic_field = solver.advance_n_timestep(simulation, time_refinement)
         electric_field_samples.append(electric_field[error_region][:, 0])
         magnetic_field_samples.append(magnetic_field[error_region][:, 0])
     solver.delete_simulation(simulation)

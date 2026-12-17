@@ -329,9 +329,7 @@ if __name__ == "__main__":
     )
     for first_step_idx in range(0, step_count, sample_interval):
         last_step_idx = first_step_idx + sample_interval
-        electric_field, magnetic_field = solver.advance(
-            simulation, first_step_idx, last_step_idx
-        )
+        electric_field, magnetic_field = solver.advance_n_timestep(simulation, sample_interval)
         simulated_station_field.append(
             interpolation.sample_stations(
                 magnetic_field,

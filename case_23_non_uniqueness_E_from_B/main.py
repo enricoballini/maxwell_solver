@@ -194,9 +194,7 @@ def run(run_number, first_run_samples):
     )
     for first_step_idx in range(step_count):
         time_step_idx = first_step_idx + 1
-        electric_field, magnetic_field = solver.advance(
-            simulation, first_step_idx, time_step_idx
-        )
+        electric_field, magnetic_field = solver.advance_n_timestep(simulation, 1)
         if (time_step_idx - 1) % snapshot_interval == 0:
             np.savez(f"results/fields_run{run_number}_{time_step_idx:04d}.npz", E=electric_field, B=magnetic_field)
         electric_field_slices.append(electric_field[:, slice_node_x])

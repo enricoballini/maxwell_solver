@@ -56,7 +56,7 @@ def run_line_current(current_axis):
     )
     saved_fields = []
     for first_step_idx in range(0, step_count, 20):
-        saved_fields.append(solver.advance(simulation, first_step_idx, first_step_idx + 20))
+        saved_fields.append(solver.advance_n_timestep(simulation, 20))
     solver.delete_simulation(simulation)
     return np.array(saved_fields)  # (output step, E or B, component, i, j, k)
 
