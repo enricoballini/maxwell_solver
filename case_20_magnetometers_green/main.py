@@ -43,7 +43,7 @@ station_seed = 0
 # measurement times: equally spaced, the last one at the end of the time window
 measurement_count = 10  # n_times
 measurement_interval = step_count // measurement_count  # steps
-progress_interval = measurement_interval  # steps between two progress lines
+steps_between_progress_prints = measurement_interval  # steps between two progress lines
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -225,7 +225,7 @@ def simulate(
         add_sources_hook=make_sheet_current_hook(
             shape_currents, amplitude_series, sheet_node
         ),
-        output_interval=measurement_interval,
+        steps_between_output_saves=measurement_interval,
         save_output=save_output,
     )
     return np.array(electric_fields), np.array(magnetic_fields)
@@ -361,7 +361,7 @@ if __name__ == "__main__":
         relative_permittivity=(relative_permittivity,) * 3,
         boundary_condition_per_face=domain.grid.boundary_condition_per_face,
         face_data={},
-        progress_interval=progress_interval,
+        steps_between_progress_prints=steps_between_progress_prints,
     )
     simulate_sheet_current = functools.partial(
         simulate,

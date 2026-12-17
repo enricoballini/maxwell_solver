@@ -26,9 +26,6 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 # line current
-current_peak = 100e3  # A
-current_peak_time = 5  # s
-current_fwhm = 10  # s
 current_axis = "x"
 current_indices = [1, 249, 139, 139, 26, 26]  # i0, i1, j0, j1, k0, k1
 
@@ -44,8 +41,8 @@ gradient_factor = 1.1
 air_conductivity = 0.0  # S/m
 
 # output
-progress_interval = 1000  # steps
-output_interval = 1000  # steps
+steps_between_progress_prints = 1000  # steps
+steps_between_output_saves = 1000  # steps
 
 
 def create_ground_conductivity(
@@ -91,8 +88,11 @@ def create_conductivity(ground_conductivity, air_conductivity, grid):
     return conductivity
 
 
-def create_source(step_count, time_step, current_peak, current_peak_time, current_fwhm):
+def create_source(step_count, time_step):
     """Gaussian line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    current_peak = 100e3  # A
+    current_peak_time = 5  # s
+    current_fwhm = 10  # s
     fwhm_per_standard_deviation = 2.355  # of a Gaussian: 2 sqrt(2 ln 2)
     standard_deviation = current_fwhm / 4 / fwhm_per_standard_deviation  # s
     current_times = np.arange(step_count) * time_step + time_step / 2  # s
@@ -120,9 +120,7 @@ if __name__ == "__main__":
         vacuum_permittivity,
     )
 
-    source_current = create_source(
-        step_count, time_step, current_peak, current_peak_time, current_fwhm
-    )
+    source_current = create_source(step_count, time_step)
     np.savez("results/source.npz", dt=time_step, g=source_current)
     ground_conductivity = create_ground_conductivity(
         domain.grid,
@@ -170,8 +168,8 @@ if __name__ == "__main__":
             current_series=source_current,
             cell_size=domain.cell_size,
         ),
-        progress_interval=progress_interval,
-        output_interval=output_interval,
+        steps_between_progress_prints=steps_between_progress_prints,
+        steps_between_output_saves=steps_between_output_saves,
         save_output=save_output,
     )
     print("Elapsed time is %f seconds." % (time.time() - tic))

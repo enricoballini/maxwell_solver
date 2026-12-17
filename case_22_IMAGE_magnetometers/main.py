@@ -47,7 +47,7 @@ grid_component_columns = (1, 0, 2)
 grid_component_signs = (1, 1, -1)
 interpolation_exponent = 4  # p
 gradient_correction_factor = 1  # nu
-progress_interval = 1_000_000  # steps between two progress lines
+steps_between_progress_prints = 1_000_000  # steps between two progress lines
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -344,8 +344,8 @@ if __name__ == "__main__":
             )
         },
         add_sources_hook=time_stepping.do_nothing_hook,
-        progress_interval=progress_interval,
-        output_interval=sample_interval,
+        steps_between_progress_prints=steps_between_progress_prints,
+        steps_between_output_saves=sample_interval,
         save_output=save_output,
     )
     np.savez(

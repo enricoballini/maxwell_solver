@@ -41,9 +41,6 @@ grid_shape = tuple(
 domain_cells = tuple(node_count - 1 for node_count in grid_shape)
 
 # line current
-current_peak = 100e3  # A
-current_peak_time = 5  # s
-current_fwhm = 10  # s
 # i0, i1, j0, j1, k0, k1 of the Ex edges with the current
 current_indices = [0, grid_shape[0] - 2, 139, 139, 26, 26]
 
@@ -52,7 +49,7 @@ soil_labels_file = "data/250x280gem.h5"
 soil_materials_file = "data/cond_250x280_materials.txt"
 
 # output
-progress_interval = 1000  # steps
+steps_between_progress_prints = 1000  # steps
 snapshot_interval = 10_000  # steps
 
 
@@ -79,8 +76,11 @@ def create_conductivity(ground_conductivity):
     return sigma_horizontal, sigma_vertical
 
 
-def create_source():
+def create_source(step_count, time_step):
     """Line current (A) at t_{n+1/2}, n = 0 ... step_count - 1."""
+    current_peak = 100e3  # A
+    current_peak_time = 5  # s
+    current_fwhm = 10  # s
     return current_peak * np.exp(
         -(((np.arange(step_count) + 0.5) * time_step - current_peak_time) ** 2)
         / (2 * (current_fwhm / 4 / 2.355) ** 2)
@@ -210,7 +210,7 @@ def save_fields_and_print_progress(updates, iteration):
         start_time = time.time()
         return
     step = iteration - 1
-    if step % progress_interval == 0:
+    if step % steps_between_progress_prints == 0:
         print(
             f"step {step}/{step_count}, elapsed {time.time() - start_time:.1f} s",
             flush=True,
@@ -230,7 +230,7 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
-    source_current = create_source()
+    source_current = create_source(step_count, time_step)
     np.savez("results/source.npz", dt=time_step, g=source_current)
     sigma_horizontal, sigma_vertical = create_conductivity(create_ground_conductivity())
     write_geometry_files(sigma_horizontal, sigma_vertical)

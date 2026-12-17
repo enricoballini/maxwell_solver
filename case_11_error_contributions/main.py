@@ -247,8 +247,8 @@ def run_refinement(space_refinement, time_refinement):
         boundary_condition_per_face={face: "pml" for face in fdtd.face_names},
         face_data={},
         add_sources_hook=add_sources_hook,
-        progress_interval=refined_step_count,
-        output_interval=time_refinement,
+        steps_between_progress_prints=refined_step_count,
+        steps_between_output_saves=time_refinement,
         save_output=save_output,
     )
     np.savez(

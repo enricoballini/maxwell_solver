@@ -44,7 +44,7 @@ station_seed = 0
 # measurement times: equally spaced, the last one at the end of the time window
 measurement_count = 10  # n_times
 measurement_interval = step_count // measurement_count  # steps
-progress_interval = 5000  # steps between two progress lines
+steps_between_progress_prints = 5000  # steps between two progress lines
 measurement_steps = measurement_interval * np.arange(1, measurement_count + 1)
 measurement_times = measurement_steps * time_step  # s
 duration = step_count * time_step  # s
@@ -191,10 +191,10 @@ def make_sheet_current_hook(shape_currents, amplitude_series, current_sheet_z_in
 def simulate(
     run_simulation,
     add_sources_hook,
-    progress_interval,
+    steps_between_progress_prints,
     storing_interval,
 ):
-    """One simulation, printing the progress every progress_interval steps. Returns E
+    """One simulation, printing the progress every steps_between_progress_prints steps. Returns E
     and B stored every storing_interval steps, both of shape (times, 3, *grid_shape).
     """
     electric_fields, magnetic_fields = [], []
@@ -205,8 +205,8 @@ def simulate(
 
     run_simulation(
         add_sources_hook=add_sources_hook,
-        progress_interval=progress_interval,
-        output_interval=storing_interval,
+        steps_between_progress_prints=steps_between_progress_prints,
+        steps_between_output_saves=storing_interval,
         save_output=save_output,
     )
     return np.array(electric_fields), np.array(magnetic_fields)
@@ -303,7 +303,7 @@ if __name__ == "__main__":
             * np.ones(shape_count),
             current_sheet_z_index,
         ),
-        progress_interval=progress_interval,
+        steps_between_progress_prints=steps_between_progress_prints,
         storing_interval=measurement_interval,
     )
     np.save("results/E_reference.npy", reference_electric_fields)

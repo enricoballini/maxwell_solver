@@ -121,7 +121,7 @@ if __name__ == "__main__":
                 },
             ),
             add_sources_hook=time_stepping.do_nothing_hook,
-            progress_interval=main_reference.progress_interval,
+            steps_between_progress_prints=main_reference.steps_between_progress_prints,
             storing_interval=storing_interval,
         )
     )

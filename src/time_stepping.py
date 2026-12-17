@@ -25,15 +25,15 @@ def run_simulation(
     boundary_condition_per_face,
     face_data,
     add_sources_hook,
-    progress_interval,
-    output_interval,
+    steps_between_progress_prints,
+    steps_between_output_saves,
     save_output,
 ):
     """Leapfrog over n = 0 ... step_count: step_count + 1 H updates, step_count E updates.
 
-    Output: save_output(n, E, B) every output_interval steps (not at n = 0), with E (V/m)
+    Output: save_output(n, E, B) every steps_between_output_saves steps (not at n = 0), with E (V/m)
     and B (T) at t_n = n time_step, arrays indexed (component, i, j, k). The progress is
-    printed every progress_interval steps.
+    printed every steps_between_progress_prints steps.
 
     Sources: add_sources_hook(simulation, n) adds J^{n+1/2} after the E update.
 
@@ -74,12 +74,12 @@ def run_simulation(
     fdtd.prepare_time_stepping(simulation)
     tic = time.time()
     for step in range(step_count + 1):
-        if step % progress_interval == 0:
+        if step % steps_between_progress_prints == 0:
             print(
                 f"step {step}/{step_count}, elapsed {time.time() - tic:.1f} s",
                 flush=True,
             )
-        is_output_step = step > 0 and step % output_interval == 0
+        is_output_step = step > 0 and step % steps_between_output_saves == 0
         if is_output_step:
             previous_H = read_vector_field(simulation, "H")  # H^{n-1/2}
         fdtd.update_magnetic_field(simulation)

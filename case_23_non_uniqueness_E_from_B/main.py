@@ -206,8 +206,8 @@ def run(run_number, first_run_samples):
         boundary_condition_per_face={face: "pml" for face in fdtd.face_names},
         face_data={},
         add_sources_hook=add_sources_hook,
-        progress_interval=step_count,
-        output_interval=1,
+        steps_between_progress_prints=step_count,
+        steps_between_output_saves=1,
         save_output=save_output,
     )
     print(
