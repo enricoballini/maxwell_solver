@@ -6,4 +6,5 @@ if [ -f "$HOME/Desktop/work/code/venv/bin/activate" ]; then source "$HOME/Deskto
 rm -rf results
 mkdir -p results
 ../src/build_library.sh
-python -u main.py 2>&1 | tee results/log.txt
+python -u main_reference.py 2>&1 | tee results/log_reference.txt
+python -u main_reconstruction.py 2>&1 | tee results/log_reconstruction.txt

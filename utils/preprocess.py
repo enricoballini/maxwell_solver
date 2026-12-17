@@ -3,7 +3,7 @@ import warnings
 
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, cKDTree
 
 
 def interpolate_source_current_on_dual_grid(
@@ -24,28 +24,17 @@ def interpolate_source_current_on_dual_grid(
     ]
 
 
-def count_boundary_layers(face_types, pml_layer_count):
-    """Node layers outside the domain on the low and high side of each axis: {"x": (low, high), ...}.
+def nearest_data_point_indices(data_points, cell_size, node_shape):
+    """Index of the data point nearest to each grid node, shape node_shape.
 
-    pml_layer_count on a "pml" face, 1 on a "pmc" face (the outer layer that holds no solution).
-    face_types: dict from "x_low", "x_high", ..., "z_high" to "pml" or "pmc".
+    data_points: positions (m) of the data points, shape (count, 2), from the node (0, 0).
+    node_shape: nodes along x and y. Nodes lie at cell_size times their index.
+
+    Copied from J. Vaverka's script, k-d tree instead of its loop:
+    /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
     """
-    return {
-        axis: tuple(
-            pml_layer_count if face_types[f"{axis}_{side}"] == "pml" else 1
-            for side in ("low", "high")
-        )
-        for axis in "xyz"
-    }
-
-
-def compute_grid_shape(domain_shape, face_types, pml_layer_count):
-    """Nodes along x, y, z: domain_shape (cells between the layers) plus the boundary layers."""
-    layer_counts = count_boundary_layers(face_types, pml_layer_count)
-    return tuple(
-        cell_count + sum(layer_counts[axis])
-        for axis, cell_count in zip("xyz", domain_shape)
-    )
+    grid_nodes = cell_size * np.moveaxis(np.indices(node_shape), 0, -1)
+    return cKDTree(data_points).query(grid_nodes)[1]
 
 
 def check_domain_lengths(domain_lengths, cell_size):

@@ -6,7 +6,8 @@ $\mathbf E$ and $\mathbf B$ on the ground? Here the magnetometers are synthetic,
 answer is known; case_22 is the same method with the IMAGE data.
 
 Theory: `notes-umea/03_physics.tex`, "B data", "Implemented approach: synthetic data before $t_0$".
-Every parameter is at the top of `main.py`.
+The problem and the reference run are in `main_reference.py`, the reconstruction in `main_reconstruction.py`; every
+parameter is at the top of one of them.
 
 ## Same problem as case_20
 
@@ -24,14 +25,14 @@ results can be compared:
 ## Run
 
 ```
-./run.sh                # two simulations, about 30 s on the laptop GPU; output in results/log.txt
+./run.sh                # main_reference.py, then main_reconstruction.py (reads results/reference.npz); output in results/log_reference.txt and results/log_reconstruction.txt
 ./run_postprocess.sh    # figures, ParaView files; then open results/paraview/fields.pvsm
 ```
 
 ## Method
 
-1. **Reference**: as in case_20, all faces `pml`.
-2. **Synthetic data**: $\mathbf B$ of the reference at the 3 stations at the 10 measurement times
+1. **Reference** (`main_reference.py`): as in case_20, all faces `pml`.
+2. **Synthetic data** (`main_reconstruction.py` from here on): $\mathbf B$ of the reference at the 3 stations at the 10 measurement times
    (`utils/interpolation.py`, `sample_stations`: bilinear on the plane of each component; $B_x$, $B_y$ half a cell
    above the surface, $B_z$ on it).
 3. **Boundary data** on the top face (`utils/interpolation.py`): Shepard weights with gradient correction
@@ -53,13 +54,13 @@ driven by the exact data of a larger run, reproduces it with error 0).
 
 `results/`: `reference.npz` and `reconstructed.npz` (arrays `E`, `B` of shape (times, 3, grid) at the 10 measurement
 times; the reconstruction on its 80 x 80 x 18 grid), `stations.npz` (stations, data and simulated $\mathbf B$ at the
-stations, reference amplitudes), `log.txt`, `figures/`, `paraview/`.
+stations, reference amplitudes), `log_reference.txt`, `log_reconstruction.txt`, `figures/`, `paraview/`.
 
 `figures/`: `surface_maps.pdf`, `differences_in_time.pdf`, `stations_magnetic_field.pdf` (data and reconstruction, one row
 per station, one column per component), `stations_magnetic_field_error.pdf` (reconstruction $-$ data).
 
 Differences reconstruction $-$ reference in the ground, divided by the largest reference norm over time
-(`results/log.txt`). The ground holds the components in $z \le 0$ of the physical domain: $E_x$, $E_y$ up to the
+(`results/log_reconstruction.txt`). The ground holds the components in $z \le 0$ of the physical domain: $E_x$, $E_y$ up to the
 surface, $E_z$ up to $-5$ km, $B_x$, $B_y$ up to $-5$ km, $B_z$ up to the surface.
 
 | $t$ (s) | $E$, ground | $B$, ground |

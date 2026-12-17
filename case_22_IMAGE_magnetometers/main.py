@@ -8,11 +8,10 @@ import warnings
 from datetime import datetime
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping
-from utils import interpolation, preprocess
+from utils import grid, interpolation, preprocess
 
 from plot_IMAGE_magnetometer_data import (
     read_magnetic_field,
@@ -38,26 +37,28 @@ domain_z_length = 70_000  # m, the six ground layers and the surface plane
 time_step = 0.99 * cell_size / (math.sqrt(3) * speed_of_light)  # s
 
 # boundary conditions: the top face z = 0 carries the data
-face_types = {
-    "x_low": "pml",
-    "x_high": "pml",
-    "y_low": "pml",
-    "y_high": "pml",
-    "z_low": "pml",
-    "z_high": "pmc",
-}
-pml_size = 10  # cells on every PML face
+pml_size = 10  # node layers outside the domain on every PML face, along its normal
 alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
-domain_shape = tuple(
-    round(length / cell_size)
-    for length in (domain_x_length, domain_y_length, domain_z_length)
+ground_grid = grid.Grid(
+    cell_size,
+    domain_shape=tuple(
+        round(length / cell_size)
+        for length in (domain_x_length, domain_y_length, domain_z_length)
+    ),
+    face_types={
+        "x_low": "pml",
+        "x_high": "pml",
+        "y_low": "pml",
+        "y_high": "pml",
+        "z_low": "pml",
+        "z_high": "pmc",
+    },
+    pml_layer_count=pml_size,
 )
-layer_counts = preprocess.count_boundary_layers(face_types, pml_size)
-grid_shape = preprocess.compute_grid_shape(domain_shape, face_types, pml_size)
 
 # magnetometer data (IMAGE network, 10 s samples) and the simulated time window
 data_date = "20240510"  # YYYYMMDD, UT
@@ -83,18 +84,9 @@ projection_center_longitude = 20.26  # degrees, Umeå
 projection_scale_factor = 1  # length factor at the center
 
 
-def nearest_data_point_indices(data_points, cell_size, node_shape):
-    """Copied from J. Vaverka's script, k-d tree instead of its loop:
-    /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
-    """
-    grid_nodes = cell_size * np.moveaxis(np.indices(node_shape), 0, -1)
-    return cKDTree(data_points).query(grid_nodes)[1]
-
-
 def create_ground_conductivity(
     conductivity_file,
-    domain_shape,
-    cell_size,
+    grid,
     projection_center_latitude,
     projection_center_longitude,
     projection_scale_factor,
@@ -118,9 +110,9 @@ def create_ground_conductivity(
         projection_scale_factor,
         earth_radius,
     )  # m, the projection center is at (0, 0)
-    domain_center = cell_size * np.array(domain_shape[:2]) / 2  # m
-    nearest_data_point = nearest_data_point_indices(
-        data_point_positions + domain_center, cell_size, domain_shape[:2]
+    domain_center = grid.cell_size * np.array(grid.domain_shape[:2]) / 2  # m
+    nearest_data_point = preprocess.nearest_data_point_indices(
+        data_point_positions + domain_center, grid.cell_size, grid.domain_shape[:2]
     )
 
     # conductance (S) of the six 10 km layers, bottom to top
@@ -129,29 +121,27 @@ def create_ground_conductivity(
     )
     # water and sediments lie within the top 10 km
     layer_conductance[-1] += np.add(ground_model["Water"], ground_model["Sediments"])
-    assert cell_size == 10e3  # one cell per layer
-    return np.moveaxis(layer_conductance[:, nearest_data_point] / cell_size, 0, -1)
+    assert grid.cell_size == 10e3  # one cell per layer
+    return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_conductivity(
-    ground_conductivity, domain_shape, air_conductivity, layer_counts
-):
+def create_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
 
-    Shape (3, nodes along x, nodes along y, nodes along z). The x and y edges on the surface
-    plane get the mean of the top layer and the air. The boundary layers repeat the values on
-    the boundary of the physical domain, orthogonal to the boundary.
+    Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
+    layer and the air. The boundary layers repeat the values on the boundary of the physical
+    domain, orthogonal to the boundary.
     """
     ground_layer_count = ground_conductivity.shape[2]
-    air_layer_count = domain_shape[2] - ground_layer_count
-    air_layers = np.full((*domain_shape[:2], air_layer_count), air_conductivity)
+    air_layer_count = grid.domain_shape[2] - ground_layer_count
+    air_layers = np.full((*grid.domain_shape[:2], air_layer_count), air_conductivity)
     domain_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
     domain_conductivity = np.stack([domain_layers] * 3)
     x_edges, y_edges = domain_conductivity[:2]
     surface_conductivity = (ground_conductivity[:, :, -1] + air_conductivity) / 2
     x_edges[:, :, ground_layer_count] = surface_conductivity
     y_edges[:, :, ground_layer_count] = surface_conductivity
-    padding = [(0, 0)] + [layer_counts[axis] for axis in "xyz"]
+    padding = [(0, 0)] + [grid.layer_counts[axis] for axis in "xyz"]
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
@@ -210,14 +200,11 @@ def project_stations(
     projection_center_longitude,
     projection_scale_factor,
     earth_radius,
-    domain_shape,
-    cell_size,
-    first_domain_node,
+    grid,
 ):
     """Station positions (m) from the grid node (0, 0), shape (stations, 2).
 
-    The projection center is at the middle of the physical domain, which starts at the node
-    first_domain_node (the number of boundary layers on the low faces along x and y).
+    The projection center is at the middle of the physical domain.
     """
     return (
         preprocess.stereographic_projection(
@@ -228,18 +215,18 @@ def project_stations(
             projection_scale_factor,
             earth_radius,
         )
-        + cell_size * np.array(domain_shape[:2]) / 2
-        + cell_size * np.array(first_domain_node)
+        + grid.cell_size * np.array(grid.domain_shape[:2]) / 2
+        + grid.cell_size * np.array(grid.domain_start[:2])
     )
 
 
-def choose_stations(
-    station_positions, magnetic_field, domain_shape, cell_size, first_domain_node
-):
+def choose_stations(station_positions, magnetic_field, grid):
     """Mask of the stations inside the physical domain with no missing value in magnetic_field
     (times, stations, 3)."""
-    first_position = cell_size * np.array(first_domain_node)
-    last_position = first_position + cell_size * (np.array(domain_shape[:2]) - 1)
+    first_position = grid.cell_size * np.array(grid.domain_start[:2])
+    last_position = first_position + grid.cell_size * (
+        np.array(grid.domain_shape[:2]) - 1
+    )
     inside = np.all(
         (station_positions >= first_position) & (station_positions <= last_position),
         axis=1,
@@ -298,7 +285,6 @@ if __name__ == "__main__":
     )
     station_codes = np.array(read_station_codes(text_file))
     station_coordinates = read_station_coordinates(text2_file)
-    first_domain_node = [layer_counts[axis][0] for axis in "xy"]
     station_positions = project_stations(
         station_coordinates[:, 0],
         station_coordinates[:, 1],
@@ -306,13 +292,9 @@ if __name__ == "__main__":
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
-        domain_shape,
-        cell_size,
-        first_domain_node,
+        ground_grid,
     )
-    used = choose_stations(
-        station_positions, image_field, domain_shape, cell_size, first_domain_node
-    )
+    used = choose_stations(station_positions, image_field, ground_grid)
     print(
         f"{used.sum()} of {len(used)} stations inside the domain with data: "
         f"{', '.join(station_codes[used])}"
@@ -329,7 +311,7 @@ if __name__ == "__main__":
     boundary_fields = interpolation.create_boundary_fields(
         station_field,
         station_positions,
-        grid_shape[:2],
+        ground_grid.shape[:2],
         cell_size,
         interpolation_exponent,
         gradient_correction_factor,
@@ -352,15 +334,14 @@ if __name__ == "__main__":
 
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
-        domain_shape,
-        cell_size,
+        ground_grid,
         projection_center_latitude,
         projection_center_longitude,
         projection_scale_factor,
         earth_radius,
     )
-    surface_index = layer_counts["z"][0] + ground_conductivity.shape[2]  # k_g
-    assert surface_index == grid_shape[2] - 2  # the wall of the top face
+    surface_index = ground_grid.domain_start[2] + ground_conductivity.shape[2]  # k_g
+    assert surface_index == ground_grid.shape[2] - 2  # the wall of the top face
     run_simulation = functools.partial(
         time_stepping.run_simulation,
         cell_size=cell_size,
@@ -368,7 +349,7 @@ if __name__ == "__main__":
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=grid_shape,
+        grid_shape=ground_grid.shape,
         domain_lengths=(domain_x_length, domain_y_length, domain_z_length),
         pml_layer_count=pml_size,
         alpha_max=alpha_max,
@@ -378,10 +359,10 @@ if __name__ == "__main__":
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
         conductivity=create_conductivity(
-            ground_conductivity, domain_shape, air_conductivity, layer_counts
+            ground_conductivity, air_conductivity, ground_grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        face_types=face_types,
+        face_types=ground_grid.face_types,
         face_data={
             "z_high": interpolation.make_boundary_data(
                 data_step_times, boundary_fields, 0.0, time_step

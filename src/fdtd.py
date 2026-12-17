@@ -1,5 +1,4 @@
-"""Python interface to the CUDA solver: each function calls the C function of the
-same name in libfdtd.so (built by build_library.sh from python_interface.cu)."""
+"""Python front end of the CUDA solver: one function per C function of libfdtd.so."""
 
 import ctypes
 import os

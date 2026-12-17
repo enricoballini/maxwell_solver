@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping
-from utils import preprocess
+from utils import grid
 
 speed_of_light = 299792458
 vacuum_permeability = 4 * math.pi * 1e-7
@@ -57,22 +57,18 @@ def create_materials(grid_shape):
     return conductivity, relative_permittivity
 
 
-def run_box(
-    face_types, face_data, grid_shape, materials, add_sources, after_magnetic_update
-):
-    layer_counts = preprocess.count_boundary_layers(face_types, pml_layer_count)
+def run_box(simulation_grid, face_data, materials, add_sources, after_magnetic_update):
     time_stepping.run_simulation(
         cell_size=cell_size,
         time_step=time_step,
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         step_count=step_count,
-        grid_shape=grid_shape,
+        grid_shape=simulation_grid.shape,
         domain_lengths=tuple(
-            cell_size * (count - sum(layer_counts[axis]))
-            for axis, count in zip("xyz", grid_shape)
+            cell_size * count for count in simulation_grid.domain_shape
         ),
-        pml_layer_count=pml_layer_count,
+        pml_layer_count=simulation_grid.pml_layer_count,
         alpha_max=1e-8,
         first_ex_edge_with_pml_memory=0,
         pml_grading_order=3,
@@ -81,7 +77,7 @@ def run_box(
         pml_sigma_max_factor=0.8,
         conductivity=materials[0],
         relative_permittivity=materials[1],
-        face_types=face_types,
+        face_types=simulation_grid.face_types,
         face_data=face_data,
         before_magnetic_update=time_stepping.do_nothing,
         after_magnetic_update=after_magnetic_update,
@@ -113,15 +109,20 @@ def compare_box_with_reference(pmc_faces):
     face_types = {
         face: "pmc" if face in pmc_faces else "pml" for face in fdtd.face_names
     }
-    box_shape = preprocess.compute_grid_shape(
-        box_domain_shape, face_types, pml_layer_count
-    )
+    box_grid = grid.Grid(cell_size, box_domain_shape, face_types, pml_layer_count)
+    box_shape = box_grid.shape
     # the reference is the box inside a larger all-PML grid, with extra nodes outside the PMC faces
     extra_nodes = pml_layer_count + free_node_count
     extra_low = [extra_nodes if f"{axis}_low" in pmc_faces else 0 for axis in "xyz"]
     extra_high = [extra_nodes if f"{axis}_high" in pmc_faces else 0 for axis in "xyz"]
     reference_shape = tuple(
         count + low + high for count, low, high in zip(box_shape, extra_low, extra_high)
+    )
+    reference_grid = grid.Grid(
+        cell_size,
+        tuple(count - 2 * pml_layer_count for count in reference_shape),
+        {face: "pml" for face in fdtd.face_names},
+        pml_layer_count,
     )
     box_in_reference = tuple(
         slice(low, low + count) for low, count in zip(extra_low, box_shape)
@@ -158,9 +159,8 @@ def compare_box_with_reference(pmc_faces):
             )
 
     run_box(
-        {face: "pml" for face in fdtd.face_names},
+        reference_grid,
         {},
-        reference_shape,
         materials,
         create_source_hook(source_position, current_axis, pulse),
         keep_reference,
@@ -192,9 +192,8 @@ def compare_box_with_reference(pmc_faces):
             )
 
     run_box(
-        face_types,
+        box_grid,
         {face: create_face_data(face) for face in pmc_faces},
-        box_shape,
         tuple(
             tuple(array[box_in_reference] for array in axis_materials)
             for axis_materials in materials

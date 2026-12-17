@@ -5,7 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import BoundaryNorm
 
-import main
+import main_reconstruction
+import main_reference
 from utils import station_figures
 
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
@@ -21,22 +22,22 @@ reconstructed = np.load("results/reconstructed.npz")
 stations = np.load("results/stations.npz")
 measurement_times = stations["data_times"]
 surface_index = (
-    main.pml_size
-    + main.create_ground_conductivity(
-        main.conductivity_file,
-        main.domain_shape,
-        main.cell_size,
-        main.projection_center_latitude,
-        main.projection_center_longitude,
-        main.projection_scale_factor,
-        main.earth_radius,
+    main_reference.reference_grid.domain_start[2]
+    + main_reference.create_ground_conductivity(
+        main_reference.conductivity_file,
+        main_reference.reference_grid,
+        main_reference.projection_center_latitude,
+        main_reference.projection_center_longitude,
+        main_reference.projection_scale_factor,
+        main_reference.earth_radius,
     ).shape[2]
 )
-physical = (
-    slice(main.pml_size, main.pml_size + main.domain_shape[0]),
-    slice(main.pml_size, main.pml_size + main.domain_shape[1]),
-)
-cell_km = main.cell_size / 1e3
+physical = main_reference.reference_grid.domain_nodes[:2]
+domain_start = np.array(main_reference.reference_grid.domain_start[:2])
+station_km = (
+    stations["station_positions"] - main_reference.cell_size * domain_start
+) / 1e3  # from the first node of the physical domain
+cell_km = main_reference.cell_size / 1e3
 
 
 def horizontal_electric_field(run, time_index):
@@ -54,7 +55,12 @@ def vertical_magnetic_field(run, time_index):
 
 def show_map(axes, values, value_range, title, colorbar_label):
     edges = np.linspace(*value_range, color_bin_count + 1)
-    extent_km = (0, main.domain_x_length / 1e3, 0, main.domain_y_length / 1e3)
+    extent_km = (
+        0,
+        main_reference.domain_x_length / 1e3,
+        0,
+        main_reference.domain_y_length / 1e3,
+    )
     image = axes.imshow(
         values.T,
         origin="lower",
@@ -63,8 +69,8 @@ def show_map(axes, values, value_range, title, colorbar_label):
         norm=BoundaryNorm(edges, 256),
     )
     axes.plot(
-        (stations["station_positions"][:, 0] - main.pml_size * main.cell_size) / 1e3,
-        (stations["station_positions"][:, 1] - main.pml_size * main.cell_size) / 1e3,
+        station_km[:, 0],
+        station_km[:, 1],
         "w.",
         markersize=6,
     )
@@ -75,7 +81,7 @@ def show_map(axes, values, value_range, title, colorbar_label):
 
 
 # surface maps at the peak of the pulse, t = T/2
-peak_index = main.measurement_count // 2 - 1
+peak_index = main_reference.measurement_count // 2 - 1
 figure, axes_grid = plt.subplots(2, 3, figsize=(10, 6.4))
 for axes_row, field, unit, symbol in [
     (axes_grid[0], horizontal_electric_field, "V/km", r"|(E_x, E_y)|"),
@@ -113,15 +119,15 @@ figure.savefig("results/figures/surface_maps.pdf")
 figure, axes = plt.subplots(figsize=(4.5, 3))
 for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
     reconstructed_values, reference_values = (
-        main.ground_values(
-            fields[name], surface_index, name, main.pml_size, main.domain_shape
+        main_reconstruction.ground_values(
+            fields[name], surface_index, name, main_reconstruction.ground_grid
         )
         for fields in (reconstructed, reference)
     )
     axes.semilogy(
         measurement_times,
-        main.norms_per_time(reconstructed_values - reference_values)
-        / main.norms_per_time(reference_values).max(),
+        main_reconstruction.norms_per_time(reconstructed_values - reference_values)
+        / main_reconstruction.norms_per_time(reference_values).max(),
         color=color,
         label=f"${name}$, ground",
     )
@@ -133,8 +139,8 @@ figure.savefig("results/figures/differences_in_time.pdf")
 
 # B at the stations: the data and the reconstruction, and their difference
 station_codes = [
-    f"cell ({station_i - main.pml_size}, {station_j - main.pml_size})"
-    for station_i, station_j in stations["station_nodes"]
+    f"cell ({station_i}, {station_j})"
+    for station_i, station_j in stations["station_nodes"] - domain_start
 ]
 for file_name, plot_difference in [
     ("stations_magnetic_field.pdf", False),

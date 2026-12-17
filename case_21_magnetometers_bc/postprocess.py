@@ -2,11 +2,12 @@
 import glob
 import os
 
-import main  # puts the folder of utils on the path
+import main_reconstruction
+import main_reference  # puts the folder of utils on the path
 import numpy as np
 from utils import interpolation, preprocess, vtk_files
 
-# Writes the results of main.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
+# Writes the results of main_reference.py and main_reconstruction.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # Time series at the measurement times:
 #   reference_E.pvd, reference_B.pvd, reconstructed_E.pvd, reconstructed_B.pvd: arrays E (V/km), B (nT) on the primal and dual nodes;
 #   difference_E.pvd, difference_B.pvd: arrays E_difference, B_difference, reconstructed minus reference.
@@ -16,7 +17,7 @@ from utils import interpolation, preprocess, vtk_files
 # The reconstruction is the ground alone: its series and the difference series stop at the surface plane k_g (z = 0).
 # stations.vtp: a cross at every station. sigma.vti: vector (S/m) on the primal nodes.
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
-# projection_center.vtp: vertical line from the ground at the center of the map projection (main.py), the middle of the grid.
+# projection_center.vtp: vertical line from the ground at the center of the map projection (main_reference.py), the middle of the grid.
 # graticule.vtp: parallels and meridians on the ground (z = 0), projected like the ground conductivity and cut at the physical domain; cell arrays degrees and latitude (1 parallel, 0 meridian).
 # The array pml is 1 in the PML (on the grids, boxes, E, B, sigma), dual is 1 on the dual grid. Coordinates in km, z = 0 at the ground.
 
@@ -37,29 +38,36 @@ for old_file in (
 ):
     os.remove(old_file)
 
-ground_conductivity = main.create_ground_conductivity(
-    main.conductivity_file,
-    main.domain_shape,
-    main.cell_size,
-    main.projection_center_latitude,
-    main.projection_center_longitude,
-    main.projection_scale_factor,
-    main.earth_radius,
+ground_conductivity = main_reference.create_ground_conductivity(
+    main_reference.conductivity_file,
+    main_reference.reference_grid,
+    main_reference.projection_center_latitude,
+    main_reference.projection_center_longitude,
+    main_reference.projection_scale_factor,
+    main_reference.earth_radius,
 )
-cell_km = main.cell_size / 1e3
+cell_km = main_reference.cell_size / 1e3
 spacing_km = (cell_km, cell_km, cell_km)
-pml_size = main.pml_size
-surface_index = pml_size + ground_conductivity.shape[2]
-sheet_node = surface_index + round(main.sheet_height / main.cell_size)
-domain_shape = list(main.domain_shape)
-extended_shape = list(main.grid_shape)
+domain_start = main_reference.reference_grid.domain_start
+surface_index = domain_start[2] + ground_conductivity.shape[2]
+sheet_node = surface_index + round(
+    main_reference.sheet_height / main_reference.cell_size
+)
+domain_shape = main_reference.reference_grid.domain_shape
+extended_shape = main_reference.reference_grid.shape
 in_pml = np.ones(extended_shape)
-in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
+in_pml[main_reference.reference_grid.domain_nodes] = 0
 
 
 def position_km(index_x, index_y, index_z):
     return (
-        np.array([index_x - pml_size, index_y - pml_size, index_z - surface_index])
+        np.array(
+            [
+                index_x - domain_start[0],
+                index_y - domain_start[1],
+                index_z - surface_index,
+            ]
+        )
         * cell_km
     )
 
@@ -86,10 +94,10 @@ def graticule_lines(domain_size_km):
             preprocess.stereographic_projection(
                 latitude,
                 longitude,
-                main.projection_center_latitude,
-                main.projection_center_longitude,
-                main.projection_scale_factor,
-                main.earth_radius,
+                main_reference.projection_center_latitude,
+                main_reference.projection_center_longitude,
+                main_reference.projection_scale_factor,
+                main_reference.earth_radius,
             )
             / 1e3
         )
@@ -110,7 +118,8 @@ def grid_planes(is_dual):
     shift = 0.5 if is_dual else 0
     node_count = [n if is_dual else n + 1 for n in extended_shape]
     last_physical_node = [
-        pml_size + n - 1 if is_dual else pml_size + n for n in domain_shape
+        start + n - 1 if is_dual else start + n
+        for start, n in zip(domain_start, domain_shape)
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(
@@ -120,11 +129,17 @@ def grid_planes(is_dual):
             other_axis = 3 - fixed_axis - line_axis
             for other_node in range(node_count[other_axis]):
                 other_in_pml = (
-                    not pml_size <= other_node <= last_physical_node[other_axis]
+                    not domain_start[other_axis]
+                    <= other_node
+                    <= last_physical_node[other_axis]
                 )
                 for first, last, in_pml in [
-                    (0, pml_size, True),
-                    (pml_size, last_physical_node[line_axis], other_in_pml),
+                    (0, domain_start[line_axis], True),
+                    (
+                        domain_start[line_axis],
+                        last_physical_node[line_axis],
+                        other_in_pml,
+                    ),
                     (last_physical_node[line_axis], node_count[line_axis] - 1, True),
                 ]:
                     nodes = np.zeros((last - first + 1, 3))
@@ -162,7 +177,7 @@ def write_current_series(name, amplitudes, shape_currents, times):
     time_steps = []
     for time_index, (time, shape_amplitudes) in enumerate(zip(times, amplitudes)):
         current_x, current_y = (
-            main.cell_size * np.tensordot(shape_amplitudes, shape_current, 1)
+            main_reference.cell_size * np.tensordot(shape_amplitudes, shape_current, 1)
             for shape_current in shape_currents
         )
         # mean of the two edges of the component next to the node
@@ -208,8 +223,8 @@ for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
         f"results/paraview/{name}.vtp", polylines, cell_arrays=cell_arrays
     )
 physical_box = vtk_files.box_edges(
-    position_km(pml_size, pml_size, pml_size),
-    position_km(*[pml_size + n for n in domain_shape]),
+    position_km(*domain_start),
+    position_km(*[start + n for start, n in zip(domain_start, domain_shape)]),
 )
 vtk_files.write_polylines(
     "results/paraview/physical_domain_box.vtp",
@@ -232,7 +247,7 @@ projection_center = np.array(
 )
 vtk_files.write_polylines("results/paraview/projection_center.vtp", [projection_center])
 graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(
-    cell_km * np.array(main.domain_shape[:2])
+    cell_km * np.array(domain_shape[:2])
 )
 vtk_files.write_polylines(
     "results/paraview/graticule.vtp",
@@ -240,11 +255,8 @@ vtk_files.write_polylines(
     cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags},
 )
 
-conductivity = main.create_conductivity(
-    ground_conductivity,
-    main.domain_shape,
-    main.air_conductivity,
-    main.reference_layer_counts,
+conductivity = main_reference.create_conductivity(
+    ground_conductivity, main_reference.air_conductivity, main_reference.reference_grid
 )
 vtk_files.write_image_data(
     "results/paraview/sigma.vti",
@@ -271,8 +283,10 @@ for station_i, station_j in station_nodes:
         )
 vtk_files.write_polylines("results/paraview/stations.vtp", station_crosses)
 
-shape_currents = main.create_shape_currents(
-    main.spline_count_x, main.spline_count_y, main.grid_shape, main.cell_size
+shape_currents = main_reference.create_shape_currents(
+    main_reference.spline_count_x,
+    main_reference.spline_count_y,
+    main_reference.reference_grid,
 )
 write_current_series(
     "reference_current", stations["reference_amplitudes"], shape_currents, times
@@ -290,14 +304,17 @@ reference_boundary = [
     (magnetic_field[0, :, :, surface_index], magnetic_field[1, :, :, surface_index])
     for magnetic_field in reference_fields["B"]
 ]
-boundary_fields = main.vacuum_permeability * interpolation.create_boundary_fields(
-    stations["data_field"],
-    stations["station_positions"],
-    extended_shape[:2],
-    main.cell_size,
-    main.interpolation_exponent,
-    main.gradient_correction_factor,
-    main.vacuum_permeability,
+boundary_fields = (
+    main_reference.vacuum_permeability
+    * interpolation.create_boundary_fields(
+        stations["data_field"],
+        stations["station_positions"],
+        extended_shape[:2],
+        main_reference.cell_size,
+        main_reconstruction.interpolation_exponent,
+        main_reconstruction.gradient_correction_factor,
+        main_reference.vacuum_permeability,
+    )
 )  # T
 reconstructed_boundary = [(field[0], field[1]) for field in boundary_fields]
 write_boundary_series("reference_boundary", reference_boundary, times)

@@ -44,7 +44,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 case_folder = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, case_folder)
 sys.path.insert(0, os.path.dirname(case_folder))
-import main  # noqa: E402
+import main_reference  # noqa: E402
 
 from utils import paraview_scene  # noqa: E402
 
@@ -202,7 +202,8 @@ for field, unit in [("E", "V/km"), ("B", "nT")]:
     dimensions = data.GetDimensions()
     values = vtk_to_numpy(data.GetPointData().GetArray(field)).reshape(dimensions[2], dimensions[1], dimensions[0], 3)
     plane_index = round((first_node_in_air - data.GetOrigin()[2]) / data.GetSpacing()[2])
-    physical_plane = values[plane_index, main.pml_size : main.pml_size + main.domain_shape[1], main.pml_size : main.pml_size + main.domain_shape[0]]
+    x_nodes, y_nodes, _ = main_reference.reference_grid.domain_nodes
+    physical_plane = values[plane_index, y_nodes, x_nodes]
     magnitude = np.linalg.norm(physical_plane, axis=-1).ravel()
     paraview_scene.show_slice(view, source, field, [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, first_node_in_air], [0, 0, 1])
     field_ranges[field] = np.percentile(magnitude[magnitude > 0], [1, 99])
@@ -221,7 +222,7 @@ def array_magnitudes(source, array_name, times):
 
 
 largest_current = {"reference_current": array_magnitudes(sources["reference_current"], "reference_current", [peak_time]).max()}
-arrow_spacing = current_arrow_stride * main.cell_size / 1e3  # km
+arrow_spacing = current_arrow_stride * main_reference.cell_size / 1e3  # km
 
 reference_arrows = add_plane_arrows("reference_current_3d", sources["reference_current"], "reference_current")
 reference_arrows.ScaleArray = ["POINTS", "reference_current"]
@@ -240,7 +241,7 @@ displays["projection_center"].AmbientColor = displays["projection_center"].Diffu
 center_bounds = sources["projection_center"].GetDataInformation().GetBounds()
 label = a3DText(
     registrationName="projection_center_label",
-    Text=f"{main.projection_center_latitude} N, {main.projection_center_longitude} E",
+    Text=f"{main_reference.projection_center_latitude} N, {main_reference.projection_center_longitude} E",
 )
 label_display = Show(label, view)
 label_display.Scale = [24, 24, 24]
@@ -292,8 +293,9 @@ for cell, name in enumerate(boundary_names, start=1):
     look_from_above(boundary_view, domain_bounds, scalar_bar_room)
 
 physical_bounds = sources["physical_domain_box"].GetDataInformation().GetBounds()
-physical_extent = [main.pml_size, main.pml_size + main.domain_shape[0], main.pml_size, main.pml_size + main.domain_shape[1]]  # nodes along x and y
-for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -main.cell_size / 1e3), ("B", "nT", "Comparison B", -main.cell_size / 2e3)]:
+x_nodes, y_nodes, _ = main_reference.reference_grid.domain_nodes
+physical_extent = [x_nodes.start, x_nodes.stop, y_nodes.start, y_nodes.stop]  # nodes along x and y
+for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -main_reference.cell_size / 1e3), ("B", "nT", "Comparison B", -main_reference.cell_size / 2e3)]:
     comparison_layout = CreateLayout(layout_name)
     comparison_layout.SplitHorizontal(0, 1 / 3)
     comparison_layout.SplitHorizontal(2, 0.5)

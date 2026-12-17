@@ -1,3 +1,5 @@
+"""The leapfrog time loop; each case plugs into it through hooks."""
+
 import time
 
 import numpy as np
