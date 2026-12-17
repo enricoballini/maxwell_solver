@@ -5,7 +5,7 @@ import time
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, time_stepping
-from utils import preprocess
+from utils import preprocess, sources
 
 # problem setup and data: ---------------------------------------------------
 
@@ -150,7 +150,7 @@ if __name__ == "__main__":
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=time_stepping.make_box_current_hook(
+        add_sources_hook=sources.make_box_current_hook(
             current_axis=current_axis,
             box_indices=current_indices,
             current_series=source_current,
@@ -160,7 +160,6 @@ if __name__ == "__main__":
         time_step=time_step,
         step_count=step_count,
         boundary_condition_data_per_face={},
-        first_ex_edge_with_pml_memory=1,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

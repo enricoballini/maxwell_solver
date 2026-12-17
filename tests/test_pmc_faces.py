@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src import fdtd, time_stepping
-from utils import grid
+from utils import grid, sources
 
 speed_of_light = 299792458
 vacuum_permeability = 4 * math.pi * 1e-7
@@ -65,7 +65,6 @@ def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_so
         simulation,
         layer_count=simulation_grid.pml_layer_count,
         alpha_max=1e-8,
-        first_ex_edge_with_pml_memory=0,
         grading_order=3,
         alpha_grading_order=1,
         kappa_max=1,
@@ -207,7 +206,7 @@ def compare_box_with_reference(pmc_faces):
             tuple(array[box_in_reference] for array in axis_materials)
             for axis_materials in materials
         ),
-        time_stepping.do_nothing_hook,
+        sources.do_nothing_hook,
         keep_box,
     )
 

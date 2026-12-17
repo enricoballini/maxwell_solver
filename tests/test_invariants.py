@@ -32,7 +32,6 @@ fdtd.set_pml(
     simulation,
     layer_count=10,
     alpha_max=1e-8,
-    first_ex_edge_with_pml_memory=1,
     grading_order=3,
     alpha_grading_order=1,
     kappa_max=1,

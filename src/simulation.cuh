@@ -71,13 +71,12 @@ public:
   // sigma and kappa grow with the depth as a polynomial of order pml_grading_order, up to
   // sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 cell_size) and pml_kappa_max;
   // alpha grows as a polynomial of order pml_alpha_grading_order, up to pml_alpha_max
-  void set_pml(size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory,
+  void set_pml(size_t pml_layer_count, real pml_alpha_max,
                double pml_grading_order, double pml_alpha_grading_order, double pml_kappa_max,
                double pml_sigma_max_factor)
   {
     this->pml_layer_count = pml_layer_count;
     this->pml_alpha_max = pml_alpha_max;
-    this->first_Ex_edge_with_pml_memory = first_Ex_edge_with_pml_memory;
     this->pml_grading_order = pml_grading_order;
     this->pml_alpha_grading_order = pml_alpha_grading_order;
     this->pml_kappa_max = pml_kappa_max;
@@ -203,14 +202,14 @@ public:
         Ex_pml_memory_in_y_layers_device, Ez_pml_memory_in_y_layers_device,
         memory_decay_E_device, derivative_weight_E_device,
         Ex_curl_H_coefficient_device, Ez_curl_H_coefficient_device, pml_layer_count, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer,
         !face_is_pmc[2], !face_is_pmc[3]);
     add_pml_correction_to_E_in_z_layers<<<blocks_for(pml_memory_size_z), threads_per_block, 0, stream>>>(
         Hx_device, Hy_device, Ex_device, Ey_device,
         Ex_pml_memory_in_z_layers_device, Ey_pml_memory_in_z_layers_device,
         memory_decay_E_device, derivative_weight_E_device,
         Ex_curl_H_coefficient_device, Ey_curl_H_coefficient_device, pml_layer_count, cell_size,
-        node_count_x, node_count_y, node_count_z, nodes_per_z_layer, first_Ex_edge_with_pml_memory,
+        node_count_x, node_count_y, node_count_z, nodes_per_z_layer,
         !face_is_pmc[4], !face_is_pmc[5]);
     add_pml_correction_to_E_in_x_layers<<<blocks_for(pml_memory_size_x), threads_per_block, 0, stream>>>(
         Hy_device, Hz_device, Ey_device, Ez_device,
@@ -452,7 +451,6 @@ private:
 
   size_t pml_layer_count = 0;
   real pml_alpha_max = 0;
-  size_t first_Ex_edge_with_pml_memory = 0;
   double pml_grading_order = 0;
   double pml_alpha_grading_order = 0;
   double pml_kappa_max = 0;

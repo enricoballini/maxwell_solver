@@ -202,16 +202,18 @@ __global__ void add_pml_correction_to_E_in_x_layers(
     const size_t k = memory_index / memory_per_z_layer;
     const size_t j = (memory_index - k * memory_per_z_layer) / (2 * pml_layer_count);
     const size_t index_in_layers = memory_index - k * memory_per_z_layer - j * 2 * pml_layer_count;
-    const bool in_low_layer = low_layer_enabled && (k < node_count_z - 1) && (k >= 1) && (index_in_layers > 0) && (index_in_layers < pml_layer_count) && (j > 0) && (j < node_count_y - 1);
-    const bool in_high_layer = high_layer_enabled && (k < node_count_z - 1) && (k >= 1) && (index_in_layers < 2 * pml_layer_count) && (index_in_layers >= pml_layer_count) && (j < node_count_y - 1) && (j > 0);
+    const bool in_low_layer = low_layer_enabled && (k < node_count_z - 1) && (j < node_count_y - 1) && (index_in_layers > 0) && (index_in_layers < pml_layer_count);
+    const bool in_high_layer = high_layer_enabled && (k < node_count_z - 1) && (j < node_count_y - 1) && (index_in_layers >= pml_layer_count) && (index_in_layers < 2 * pml_layer_count);
     const size_t node = in_low_layer    ? index_in_layers + j * node_count_x + k * nodes_per_z_layer
                         : in_high_layer ? index_in_layers + node_count_x - 2 * pml_layer_count + j * node_count_x + k * nodes_per_z_layer
                                         : 1;
-    if (in_low_layer || in_high_layer)
+    if ((in_low_layer || in_high_layer) && (k > 0))
     {
         Ey_pml_memory[memory_index] = memory_decay[index_in_layers] * Ey_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hz[node] - Hz[node - 1]) / cell_size;
         Ey[node] = Ey[node] - Ey_curl_H_coefficient[node] * Ey_pml_memory[memory_index] * cell_size;
-
+    }
+    if ((in_low_layer || in_high_layer) && (j > 0))
+    {
         Ez_pml_memory[memory_index] = memory_decay[index_in_layers] * Ez_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hy[node] - Hy[node - 1]) / cell_size;
         Ez[node] = Ez[node] + Ez_curl_H_coefficient[node] * Ez_pml_memory[memory_index] * cell_size;
     }
@@ -225,7 +227,7 @@ __global__ void add_pml_correction_to_E_in_y_layers(
     const T *__restrict__ Ex_curl_H_coefficient, const T *__restrict__ Ez_curl_H_coefficient,
     const size_t pml_layer_count, const T cell_size,
     const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
-    const size_t nodes_per_z_layer, const size_t first_Ex_edge_with_pml_memory,
+    const size_t nodes_per_z_layer,
     const bool low_layer_enabled, const bool high_layer_enabled)
 {
     const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
@@ -233,12 +235,12 @@ __global__ void add_pml_correction_to_E_in_y_layers(
     const size_t k = memory_index / memory_per_z_layer;
     const size_t index_in_layers = (memory_index - k * memory_per_z_layer) / node_count_x;
     const size_t i = memory_index - k * memory_per_z_layer - index_in_layers * node_count_x;
-    const bool in_low_layer = low_layer_enabled && (k < node_count_z - 1) && (k >= 1) && (i < node_count_x - 1) && (index_in_layers > 0) && (index_in_layers < pml_layer_count);
-    const bool in_high_layer = high_layer_enabled && (k < node_count_z - 1) && (k >= 1) && (i < node_count_x - 1) && (index_in_layers >= pml_layer_count) && (index_in_layers < 2 * pml_layer_count);
+    const bool in_low_layer = low_layer_enabled && (k < node_count_z - 1) && (i < node_count_x - 1) && (index_in_layers > 0) && (index_in_layers < pml_layer_count);
+    const bool in_high_layer = high_layer_enabled && (k < node_count_z - 1) && (i < node_count_x - 1) && (index_in_layers >= pml_layer_count) && (index_in_layers < 2 * pml_layer_count);
     const size_t node = in_low_layer    ? i + index_in_layers * node_count_x + k * nodes_per_z_layer
                         : in_high_layer ? i + (index_in_layers + node_count_y - 2 * pml_layer_count) * node_count_x + k * nodes_per_z_layer
                                         : node_count_x;
-    if ((in_low_layer || in_high_layer) && (i >= first_Ex_edge_with_pml_memory))
+    if ((in_low_layer || in_high_layer) && (k > 0))
     {
         Ex_pml_memory[memory_index] = memory_decay[index_in_layers] * Ex_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hz[node] - Hz[node - node_count_x]) / cell_size;
         Ex[node] = Ex[node] + Ex_curl_H_coefficient[node] * Ex_pml_memory[memory_index] * cell_size;
@@ -258,19 +260,19 @@ __global__ void add_pml_correction_to_E_in_z_layers(
     const T *__restrict__ Ex_curl_H_coefficient, const T *__restrict__ Ey_curl_H_coefficient,
     const size_t pml_layer_count, const T cell_size,
     const size_t node_count_x, const size_t node_count_y, const size_t node_count_z,
-    const size_t nodes_per_z_layer, const size_t first_Ex_edge_with_pml_memory,
+    const size_t nodes_per_z_layer,
     const bool low_layer_enabled, const bool high_layer_enabled)
 {
     const size_t memory_index = blockIdx.x * blockDim.x + threadIdx.x;
     const size_t index_in_layers = memory_index / nodes_per_z_layer;
     const size_t j = (memory_index - index_in_layers * nodes_per_z_layer) / node_count_x;
     const size_t i = memory_index - index_in_layers * nodes_per_z_layer - j * node_count_x;
-    const bool in_low_layer = low_layer_enabled && (index_in_layers < pml_layer_count) && (index_in_layers >= 1) && (i < node_count_x - 1) && (j < node_count_y - 1) && (j > 0);
-    const bool in_high_layer = high_layer_enabled && (index_in_layers < 2 * pml_layer_count) && (index_in_layers >= pml_layer_count) && (i < node_count_x - 1) && (j < node_count_y - 1) && (j > 0);
+    const bool in_low_layer = low_layer_enabled && (index_in_layers < pml_layer_count) && (index_in_layers >= 1) && (i < node_count_x - 1) && (j < node_count_y - 1);
+    const bool in_high_layer = high_layer_enabled && (index_in_layers < 2 * pml_layer_count) && (index_in_layers >= pml_layer_count) && (i < node_count_x - 1) && (j < node_count_y - 1);
     const size_t node = in_low_layer    ? i + j * node_count_x + index_in_layers * nodes_per_z_layer
                         : in_high_layer ? i + j * node_count_x + (index_in_layers + node_count_z - 2 * pml_layer_count) * nodes_per_z_layer
                                         : nodes_per_z_layer;
-    if ((in_low_layer || in_high_layer) && (i >= first_Ex_edge_with_pml_memory))
+    if ((in_low_layer || in_high_layer) && (j > 0))
     {
         Ex_pml_memory[memory_index] = memory_decay[index_in_layers] * Ex_pml_memory[memory_index] + derivative_weight[index_in_layers] * (Hy[node] - Hy[node - nodes_per_z_layer]) / cell_size;
         Ex[node] = Ex[node] - Ex_curl_H_coefficient[node] * Ex_pml_memory[memory_index] * cell_size;

@@ -8,7 +8,7 @@ import domain_reference
 import main_reference
 import numpy as np
 from src import fdtd, time_stepping
-from utils import interpolation, preprocess
+from utils import interpolation, preprocess, sources
 
 # The ground alone with the data of the reference run (main_reference.py) on its top face (PMC), PML on the
 # other five faces, no source. compare.py then compares it with the reference.
@@ -119,7 +119,7 @@ if __name__ == "__main__":
                     )
                 },
             ),
-            add_sources_hook=time_stepping.do_nothing_hook,
+            add_sources_hook=sources.do_nothing_hook,
             steps_between_progress_prints=main_reference.steps_between_progress_prints,
             storing_interval=storing_interval,
         )

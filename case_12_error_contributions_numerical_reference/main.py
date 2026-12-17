@@ -1,12 +1,13 @@
 # ruff: noqa: I001
 import os
 import time
+from functools import partial
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from scipy.special import i0e, i1e
 from src import fdtd, time_stepping
-from utils import preprocess
+from utils import preprocess, sources
 from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
@@ -221,16 +222,10 @@ def run_refinement(space_refinement, time_refinement):
         electric_field_samples.append(electric_field[error_region][:, 0])
         magnetic_field_samples.append(magnetic_field[error_region][:, 0])
 
-    add_sources_hook = time_stepping.make_current_source_hook(
-        source_current=source_current,
-        current_positions=[
-            node_positions(
-                refined_cell_size, [np.arange(n) for n in refined_grid_shape], offset
-            )
-            for offset in electric_offsets
-        ],
+    add_sources_hook = sources.make_current_source_hook(
+        source_current=partial(source_current, cell_size=refined_cell_size),
+        grid=refined_grid,
         time_step=refined_time_step,
-        cell_size=refined_cell_size,
     )
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
@@ -255,7 +250,6 @@ def run_refinement(space_refinement, time_refinement):
         time_step=refined_time_step,
         step_count=refined_step_count,
         boundary_condition_data_per_face={},
-        first_ex_edge_with_pml_memory=0,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

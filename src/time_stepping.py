@@ -25,7 +25,6 @@ def run_simulation(
         str, Callable[[int], tuple[np.ndarray, np.ndarray]]
     ],
     #
-    first_ex_edge_with_pml_memory: int,
     alpha_max: float,
     pml_grading_order: float,
     pml_alpha_grading_order: float,
@@ -71,7 +70,6 @@ def run_simulation(
         simulation,
         grid.pml_layer_count,
         alpha_max,
-        first_ex_edge_with_pml_memory,
         pml_grading_order,
         pml_alpha_grading_order,
         pml_kappa_max,
@@ -122,53 +120,8 @@ def update_bc_electric_field(simulation):
     fdtd.add_pml_correction_to_electric_field(simulation)
 
 
-def do_nothing_hook(simulation, step):
-    """add_sources_hook of a run without sources."""
-
-
 def read_vector_field(simulation, field_symbol):
     """E or H, by field_symbol, as an array indexed (component, i, j, k)."""
     return np.array(
         [fdtd.read_field(simulation, field_symbol + axis) for axis in "xyz"]
     )
-
-
-def make_current_source_hook(source_current, current_positions, time_step, cell_size):
-    """add_sources_hook: adds J^{n+1/2} on the nodes of each current component.
-
-    The components are J^{n+1/2} = source_current(x, y, z, (n + 1/2) time_step,
-    cell_size)[component], with x, y, z = current_positions[component] in m.
-    """
-
-    def add_sources_hook(simulation, step):
-        for component, positions in enumerate(current_positions):
-            current_density = source_current(  # J^{n+1/2}
-                *positions, (step + 0.5) * time_step, cell_size
-            )[component]
-            if current_density.any():
-                fdtd.add_current_density(
-                    simulation, "xyz"[component], (0, 0, 0), current_density
-                )
-
-    return add_sources_hook
-
-
-def make_box_current_hook(current_axis, box_indices, current_series, cell_size):
-    """add_sources_hook: J^{n+1/2} = current_series[n] / cell_size^2 on a box of nodes.
-
-    box_indices = [i0, i1, j0, j1, k0, k1]: first and last node of the box along x, y, z.
-    J (A/m^2) points along current_axis; current_series (A): the current through one cell
-    face at t_{n+1/2}.
-    """
-    first_node = box_indices[::2]
-    box_shape = np.subtract(box_indices[1::2], first_node) + 1
-
-    def add_sources_hook(simulation, step):
-        fdtd.add_current_density(
-            simulation,
-            current_axis,
-            first_node,
-            np.full(box_shape, current_series[step] / cell_size**2),  # J^{n+1/2}
-        )
-
-    return add_sources_hook

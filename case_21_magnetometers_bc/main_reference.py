@@ -231,7 +231,6 @@ run_simulation = functools.partial(
     relative_permittivity=(relative_permittivity,) * 3,
     time_step=time_step,
     step_count=step_count,
-    first_ex_edge_with_pml_memory=0,
     alpha_max=alpha_max,
     pml_grading_order=pml_grading_order,
     pml_alpha_grading_order=pml_alpha_grading_order,

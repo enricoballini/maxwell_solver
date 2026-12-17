@@ -1,11 +1,12 @@
 # ruff: noqa: I001
 import os
 import time
+from functools import partial
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, time_stepping
-from utils import preprocess
+from utils import preprocess, sources
 from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
@@ -130,11 +131,23 @@ def run(run_number, first_run_samples):
     Returns the fields of every sample in the physical domain (for the next run) and the results.
     """
     assert (sheet_z / domain.cell_size).is_integer(), "sheet not on J_x nodes"
-    current_hook = time_stepping.make_current_source_hook(
-        source_current=source_current,
-        current_positions=[node_positions(offset) for offset in electric_offsets],
-        time_step=time_step,
+    grid = Grid(
         cell_size=domain.cell_size,
+        domain_xyz_lengths=tuple(
+            (n - 2 * domain.pml_layer_count) * domain.cell_size for n in domain.grid_shape
+        ),
+        boundary_condition_x_low="pml",
+        boundary_condition_x_high="pml",
+        boundary_condition_y_low="pml",
+        boundary_condition_y_high="pml",
+        boundary_condition_z_low="pml",
+        boundary_condition_z_high="pml",
+        pml_layer_count=domain.pml_layer_count,
+    )
+    current_hook = sources.make_current_source_hook(
+        source_current=partial(source_current, cell_size=domain.cell_size),
+        grid=grid,
+        time_step=time_step,
     )
     potential_gradient = discrete_gradient(potential(*node_positions((0, 0, 0))))
     # add_current_density does E -= 2 dt / (2 eps0 + sigma dt) J: this J adds grad_h phi to E
@@ -187,19 +200,6 @@ def run(run_number, first_run_samples):
         vacuum_permeability,
         vacuum_permittivity,
     )
-    grid = Grid(
-        cell_size=domain.cell_size,
-        domain_xyz_lengths=tuple(
-            (n - 2 * domain.pml_layer_count) * domain.cell_size for n in domain.grid_shape
-        ),
-        boundary_condition_x_low="pml",
-        boundary_condition_x_high="pml",
-        boundary_condition_y_low="pml",
-        boundary_condition_y_high="pml",
-        boundary_condition_z_low="pml",
-        boundary_condition_z_high="pml",
-        pml_layer_count=domain.pml_layer_count,
-    )
     tic = time.time()
     time_stepping.run_simulation(
         vacuum_permeability=vacuum_permeability,
@@ -211,7 +211,6 @@ def run(run_number, first_run_samples):
         time_step=time_step,
         step_count=step_count,
         boundary_condition_data_per_face={},
-        first_ex_edge_with_pml_memory=0,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

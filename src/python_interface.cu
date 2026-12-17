@@ -13,11 +13,11 @@ extern "C"
         simulation_at(handle).set_vacuum(vacuum_permeability, vacuum_permittivity);
     }
 
-    void set_pml(void *handle, size_t pml_layer_count, real pml_alpha_max, size_t first_Ex_edge_with_pml_memory,
+    void set_pml(void *handle, size_t pml_layer_count, real pml_alpha_max,
                  double pml_grading_order, double pml_alpha_grading_order, double pml_kappa_max,
                  double pml_sigma_max_factor)
     {
-        simulation_at(handle).set_pml(pml_layer_count, pml_alpha_max, first_Ex_edge_with_pml_memory,
+        simulation_at(handle).set_pml(pml_layer_count, pml_alpha_max,
                                       pml_grading_order, pml_alpha_grading_order, pml_kappa_max,
                                       pml_sigma_max_factor);
     }

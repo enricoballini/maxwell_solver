@@ -13,7 +13,7 @@ from plot_IMAGE_magnetometer_data import (
     read_station_coordinates,
 )
 from src import fdtd, time_stepping
-from utils import interpolation, preprocess
+from utils import interpolation, preprocess, sources
 
 # problem setup and data: ---------------------------------------------------
 # Theory: notes-umea/03_physics.tex, "B data", "Implemented approach: synthetic data before t0".
@@ -326,7 +326,7 @@ if __name__ == "__main__":
             ground_conductivity, air_conductivity, domain.ground_grid
         ),
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=time_stepping.do_nothing_hook,
+        add_sources_hook=sources.do_nothing_hook,
         grid=domain.ground_grid,
         time_step=time_step,
         step_count=step_count,
@@ -335,7 +335,6 @@ if __name__ == "__main__":
                 data_step_times, boundary_fields, 0.0, time_step
             )
         },
-        first_ex_edge_with_pml_memory=0,
         alpha_max=alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
