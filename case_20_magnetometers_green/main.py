@@ -215,6 +215,7 @@ def simulate(
     Returns E and B at the measurement times, both of shape (times, 3, *grid_shape).
     """
     simulation = create_simulation(
+        source_current=None,
         add_sources_hook=make_sheet_current_hook(
             shape_currents, amplitude_series, sheet_node
         )
@@ -222,7 +223,9 @@ def simulate(
     electric_field_samples, magnetic_field_samples = [], []
     for first_step_idx in range(0, step_count, measurement_interval):
         last_step_idx = first_step_idx + measurement_interval
-        electric_field, magnetic_field = solver.advance_n_timestep(simulation, measurement_interval)
+        electric_field, magnetic_field = solver.advance_n_timestep(
+            simulation=simulation, n=measurement_interval
+        )
         electric_field_samples.append(electric_field)
         magnetic_field_samples.append(magnetic_field)
         print(f"step {last_step_idx}/{step_count}", flush=True)

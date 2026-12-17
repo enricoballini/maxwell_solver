@@ -82,14 +82,20 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
         source_current=source_current,
+        add_sources_hook=None,
     )
+
     for first_step_idx in range(0, step_count, steps_between_output_saves):
+        E, B = solver.advance_n_timestep(
+            simulation=simulation, n=steps_between_output_saves
+        )
+
         last_step_idx = first_step_idx + steps_between_output_saves
-        E, B = solver.advance_n_timestep(simulation, steps_between_output_saves)
         np.savez(
             f"results/fields_{last_step_idx:06d}.npz", step=last_step_idx, E=E, B=B
         )
         print(f"step {last_step_idx}/{step_count}", flush=True)
+
     solver.delete_simulation(simulation)
 
     fdtd.reset_gpu()

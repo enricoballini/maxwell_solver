@@ -326,10 +326,15 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
+        #
+        source_current=None,
+        add_sources_hook=None,
     )
     for first_step_idx in range(0, step_count, sample_interval):
         last_step_idx = first_step_idx + sample_interval
-        electric_field, magnetic_field = solver.advance_n_timestep(simulation, sample_interval)
+        electric_field, magnetic_field = solver.advance_n_timestep(
+            simulation=simulation, n=sample_interval
+        )
         simulated_station_field.append(
             interpolation.sample_stations(
                 magnetic_field,

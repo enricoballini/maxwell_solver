@@ -132,12 +132,6 @@ if __name__ == "__main__":
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
         relative_permittivity=(relative_permittivity,) * 3,
-        add_sources_hook=sources.make_box_current_hook(
-            current_axis=current_axis,
-            box_indices=current_indices,
-            current_series=source_current,
-            cell_size=domain.cell_size,
-        ),
         grid=domain.grid,
         time_step=time_step,
         boundary_condition_data_per_face={},
@@ -146,10 +140,20 @@ if __name__ == "__main__":
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
+        #
+        source_current=None,
+        add_sources_hook=sources.make_box_current_hook(
+            current_axis=current_axis,
+            box_indices=current_indices,
+            current_series=source_current,
+            cell_size=domain.cell_size,
+        ),
     )
     for first_step_idx in range(0, step_count, steps_between_output_saves):
         last_step_idx = first_step_idx + steps_between_output_saves
-        electric_field, magnetic_field = solver.advance_n_timestep(simulation, steps_between_output_saves)
+        electric_field, magnetic_field = solver.advance_n_timestep(
+            simulation=simulation, n=steps_between_output_saves
+        )
         save_output(last_step_idx, electric_field, magnetic_field)
         print(f"step {last_step_idx}/{step_count}, elapsed {time.time() - tic:.1f} s", flush=True)
     solver.delete_simulation(simulation)

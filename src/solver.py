@@ -24,7 +24,9 @@ class Simulation:
     source_current: Callable[[np.ndarray, float], np.ndarray] | None
     source_node_positions: np.ndarray | None
     add_sources_hook: Callable[[Any, int], None] | None
-    step_idx: int = 0  # the simulation is at t_n, n = step_idx; advance_n_timestep changes it
+    step_idx: int = (
+        0  # the simulation is at t_n, n = step_idx; advance_n_timestep changes it
+    )
 
 
 def create_simulation(
@@ -117,9 +119,7 @@ def create_simulation(
     )
 
 
-def advance_n_timestep(
-    simulation: Simulation, n: int
-) -> tuple[np.ndarray, np.ndarray]:
+def advance_n_timestep(simulation: Simulation, n: int) -> tuple[np.ndarray, np.ndarray]:
     """Advances the simulation by n steps, from step simulation.step_idx.
 
     Returns E (V/m) and B (T) at t_m = m time_step, m = the new simulation.step_idx, arrays
@@ -128,6 +128,7 @@ def advance_n_timestep(
     first_step_idx = simulation.step_idx
     last_step_idx = first_step_idx + n
     handle = simulation.handle
+
     for step in range(first_step_idx, last_step_idx):
         fdtd.update_electric_field(handle)  # E^{step+1}
         update_bc_electric_field(handle)

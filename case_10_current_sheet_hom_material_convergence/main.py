@@ -248,11 +248,15 @@ def run_refinement(space_refinement, time_refinement, save_full_fields=False):
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
+        #
         source_current=partial(source_current, cell_size=refined_cell_size),
+        add_sources_hook=None,
     )
     for first_step_idx in range(0, refined_step_count, time_refinement):
         last_step_idx = first_step_idx + time_refinement
-        electric_field, magnetic_field = solver.advance_n_timestep(simulation, time_refinement)
+        electric_field, magnetic_field = solver.advance_n_timestep(
+            simulation=simulation, n=time_refinement
+        )
         electric_field_samples.append(electric_field[error_region][:, 0])
         magnetic_field_samples.append(magnetic_field[error_region][:, 0])
         if save_full_fields:

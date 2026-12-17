@@ -189,12 +189,15 @@ def run(run_number, first_run_samples):
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,
         pml_sigma_max_factor=pml_sigma_max_factor,
+        #
         source_current=partial(source_current, cell_size=domain.cell_size),
         add_sources_hook=add_sources_hook,
     )
     for first_step_idx in range(step_count):
         time_step_idx = first_step_idx + 1
-        electric_field, magnetic_field = solver.advance_n_timestep(simulation, 1)
+        electric_field, magnetic_field = solver.advance_n_timestep(
+            simulation=simulation, n=1
+        )
         if (time_step_idx - 1) % snapshot_interval == 0:
             np.savez(f"results/fields_run{run_number}_{time_step_idx:04d}.npz", E=electric_field, B=magnetic_field)
         electric_field_slices.append(electric_field[:, slice_node_x])
