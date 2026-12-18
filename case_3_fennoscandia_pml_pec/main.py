@@ -20,6 +20,9 @@ relative_permittivity = (1, 1, 1)
 # time
 time_step = 0.99 * domain.cell_size / (np.sqrt(3) * speed_of_light)  # s
 step_count = 300_000
+time_final = time_step * step_count
+
+print(f"\ntime_final = {time_final}")
 
 # PML
 alpha_max = 1e-8
@@ -99,7 +102,7 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
@@ -177,6 +180,7 @@ if __name__ == "__main__":
     check_inputs()
 
     grid = domain.grid
+
     ground_conductivity = create_ground_conductivity(
         conductivity_file,
         grid,
@@ -185,7 +189,7 @@ if __name__ == "__main__":
         projection_scale_factor,
         earth_radius,
     )
-    conductivity = create_conductivity(
+    conductivity = create_full_grid_conductivity(
         ground_conductivity, air_conductivity, grid
     )
 

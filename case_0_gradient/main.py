@@ -1,5 +1,6 @@
 # ruff: noqa: I001
 import os
+from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
@@ -65,7 +66,7 @@ def create_ground_conductivity(
     return ground_conductivity
 
 
-def create_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, nodes along x, nodes along y, nodes along z). Air above the ground; the x
@@ -149,7 +150,7 @@ if __name__ == "__main__":
         gradient_end_node,
         gradient_factor,
     )
-    conductivity = create_conductivity(
+    conductivity = create_full_grid_conductivity(
         ground_conductivity, air_conductivity, grid
     )
 

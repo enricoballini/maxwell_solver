@@ -1,5 +1,6 @@
 import glob
 import os
+from pdb import set_trace as st
 
 import main
 import numpy as np
@@ -134,7 +135,7 @@ write_polylines("results/paraview/pml_outer_box.vtp", outer_box, cell_arrays={"p
 
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 
-sigma_horizontal, sigma_vertical = main.create_conductivity(ground_conductivity)
+sigma_horizontal, sigma_vertical = main.create_full_grid_conductivity(ground_conductivity)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,

@@ -1,5 +1,6 @@
 # ruff: noqa: I001
 import os
+from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
 import h5py
@@ -47,7 +48,7 @@ def create_ground_conductivity(soil_labels_file, soil_materials_file, cell_size)
     return conductivity_by_label[soil_labels]
 
 
-def create_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
@@ -125,7 +126,7 @@ if __name__ == "__main__":
     ground_conductivity = create_ground_conductivity(
         soil_labels_file, soil_materials_file, domain.cell_size
     )
-    conductivity = create_conductivity(
+    conductivity = create_full_grid_conductivity(
         ground_conductivity, air_conductivity, grid
     )
 

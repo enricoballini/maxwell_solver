@@ -1,5 +1,6 @@
 import glob
 import os
+from pdb import set_trace as st
 
 import domain
 import main
@@ -220,7 +221,7 @@ vtk_files.write_polylines("results/paraview/projection_center.vtp", [projection_
 graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(domain.grid.domain_shape[:2]))
 vtk_files.write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags})
 
-conductivity = main.create_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
+conductivity = main.create_full_grid_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 vtk_files.write_image_data(
     "results/paraview/sigma.vti",
     extended_shape,

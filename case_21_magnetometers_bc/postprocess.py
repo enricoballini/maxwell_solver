@@ -2,6 +2,7 @@
 import glob
 import os
 import sys
+from pdb import set_trace as st
 
 import numpy as np
 
@@ -264,7 +265,7 @@ vtk_files.write_polylines(
     cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags},
 )
 
-conductivity = main_reference.create_conductivity(
+conductivity = main_reference.create_full_grid_conductivity(
     ground_conductivity,
     main_reference.air_conductivity,
     domain_reference.reference_grid,

@@ -1,5 +1,6 @@
 import glob
 import os
+from pdb import set_trace as st
 
 import domain
 import matplotlib

@@ -1,5 +1,6 @@
 import json
 import os
+from pdb import set_trace as st
 
 import h5py
 import numpy as np
@@ -62,7 +63,7 @@ def create_ground_conductivity():
     return conductivity_by_label[soil_labels]
 
 
-def create_conductivity(ground_conductivity):
+def create_full_grid_conductivity(ground_conductivity):
     """sigma_horizontal (x and y edges), sigma_vertical (z edges) in S/m on the whole grid.
 
     Zero above the ground; the horizontal edges on the surface plane get half of the top layer.
@@ -256,7 +257,7 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs("results", exist_ok=True)
 
-    sigma_horizontal, sigma_vertical = create_conductivity(create_ground_conductivity())
+    sigma_horizontal, sigma_vertical = create_full_grid_conductivity(create_ground_conductivity())
     write_geometry_files(sigma_horizontal, sigma_vertical)
 
     # gprMax has no per-step callback

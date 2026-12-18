@@ -1,5 +1,6 @@
 import glob
 import os
+from pdb import set_trace as st
 
 import domain
 import main
@@ -179,7 +180,7 @@ write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degre
 
 line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
 
-conductivity = main.create_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
+conductivity = main.create_full_grid_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 write_image_data(
     "results/paraview/sigma.vti",
     saved_shape,

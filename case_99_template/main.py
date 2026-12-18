@@ -1,4 +1,5 @@
 import os
+from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
@@ -24,7 +25,7 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 
-def create_conductivity(grid):
+def create_full_grid_conductivity(grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid, shape (3, *grid.shape)."""
     uniform_conductivity = 0.0
     return np.full((3, *grid.shape), uniform_conductivity)
@@ -62,7 +63,7 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
 
     grid = domain.grid
-    conductivity = create_conductivity(grid)
+    conductivity = create_full_grid_conductivity(grid)
 
     boundary_condition_data_per_face = {}  # no PMC, only PML
 

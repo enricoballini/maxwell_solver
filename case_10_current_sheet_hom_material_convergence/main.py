@@ -1,5 +1,6 @@
 # ruff: noqa: I001
 import os
+from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np

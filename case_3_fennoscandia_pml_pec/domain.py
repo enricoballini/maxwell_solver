@@ -2,12 +2,13 @@
 
 import os
 import sys
+from pdb import set_trace as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.grid import Grid
 
 cell_size = 10_000  # m
-domain_x_length = 2_300_000  # m, between the boundary layers
+domain_x_length = 2_300_000  # m
 domain_y_length = 2_600_000  # m
 domain_z_length = 300_000  # m
 pml_size = 10  # node layers outside the domain on every PML face, along its normal

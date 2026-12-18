@@ -1,6 +1,7 @@
 # ruff: noqa: I001
 import json
 import os
+from pdb import set_trace as st
 
 import domain_reconstruction  # puts the folder of src and utils on the path
 import numpy as np
@@ -34,7 +35,7 @@ station_count = 5  # n_stations
 station_seed = 0
 
 # measurement times: equally spaced, the last one at the end of the time window
-measurement_count = 10  # n_times
+measurement_count = 100  # n_times
 measurement_interval = step_count // measurement_count  # steps
 measurement_times = (
     measurement_interval * np.arange(1, measurement_count + 1) * time_step
@@ -100,7 +101,7 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
 
     Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
@@ -168,12 +169,8 @@ if __name__ == "__main__":
         projection_scale_factor,
         earth_radius,
     )
-    ground_surface_z_index = (
-        grid.domain_start[2] + ground_conductivity.shape[2]
-    )  # k_g
-    assert (
-        ground_surface_z_index == grid.shape[2] - 2
-    )  # the wall of the top face
+    ground_surface_z_index = grid.domain_start[2] + ground_conductivity.shape[2]  # k_g
+    assert ground_surface_z_index == grid.shape[2] - 2  # the wall of the top face
     station_nodes = choose_station_nodes(station_count, station_seed, grid)
     station_positions = domain_reconstruction.cell_size * (
         station_nodes + 0.5
@@ -203,7 +200,9 @@ if __name__ == "__main__":
         vacuum_permeability,
     )
 
-    conductivity = create_conductivity(ground_conductivity, air_conductivity, grid)
+    conductivity = create_full_grid_conductivity(
+        ground_conductivity, air_conductivity, grid
+    )
 
     boundary_condition_data_per_face = {
         "z_high": interpolation.make_boundary_data(

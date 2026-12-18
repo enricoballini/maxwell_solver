@@ -1,5 +1,6 @@
 import glob
 import os
+from pdb import set_trace as st
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -149,7 +150,7 @@ def write_paraview_files():
         main.gradient_end_node,
         main.gradient_factor,
     )
-    conductivity = main.create_conductivity(
+    conductivity = main.create_full_grid_conductivity(
         ground_conductivity, main.air_conductivity, domain.grid
     )
     ground_node_count = main.ground_layer_count + 1  # the layers and the surface plane

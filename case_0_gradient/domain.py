@@ -2,6 +2,7 @@
 
 import os
 import sys
+from pdb import set_trace as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.grid import Grid

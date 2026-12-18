@@ -3,6 +3,7 @@ import json
 import os
 import warnings
 from datetime import datetime
+from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
@@ -113,7 +114,7 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
 
     Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
@@ -299,7 +300,7 @@ if __name__ == "__main__":
     )
     assert ground_conductivity.shape[2] == ground_layer_count
     assert ground_surface_z_index == grid.shape[2] - 2  # the wall of the top face
-    conductivity = create_conductivity(ground_conductivity, air_conductivity, grid)
+    conductivity = create_full_grid_conductivity(ground_conductivity, air_conductivity, grid)
 
     # boundary data on the plane of the top face at every data time
     _, station_positions, station_field = read_station_data()

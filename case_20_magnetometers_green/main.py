@@ -1,6 +1,7 @@
 # ruff: noqa: I001
 import json
 import os
+from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
 import numpy as np
@@ -111,7 +112,7 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
@@ -328,7 +329,7 @@ if __name__ == "__main__":
         earth_radius,
     )
     assert ground_conductivity.shape[2] == ground_layer_count
-    conductivity = create_conductivity(ground_conductivity, air_conductivity, grid)
+    conductivity = create_full_grid_conductivity(ground_conductivity, air_conductivity, grid)
 
     shape_currents = create_shape_currents(spline_count_x, spline_count_y, grid)
     station_nodes = choose_station_nodes(station_count, station_seed, grid)
