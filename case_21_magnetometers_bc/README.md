@@ -63,7 +63,7 @@ driven by the exact data of a larger run, reproduces it with error 0).
 times (the reconstruction on its 80 x 80 x 18 grid) and the log. `results/`: `stations.npz` (stations, data and simulated $\mathbf B$ at the
 stations, reference amplitudes), `figures/`, `paraview/`.
 
-`figures/`: `surface_maps.pdf`, `differences_in_time.pdf`, `stations_magnetic_field.pdf` (data and reconstruction, one row
+`figures/`: `surface_maps.pdf` (every component of $\mathbf E$, $\mathbf B$ and $|\mathbf E|$, $|\mathbf B|$ in the top ground layer at $T/2$: reference, reconstruction, difference), `differences_in_time.pdf`, `stations_magnetic_field.pdf` (data and reconstruction, one row
 per station, one column per component), `stations_magnetic_field_error.pdf` (reconstruction $-$ data).
 
 Differences reconstruction $-$ reference in the ground, divided by the largest reference norm over time

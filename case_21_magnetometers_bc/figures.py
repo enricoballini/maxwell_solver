@@ -15,9 +15,16 @@ import compare  # noqa: E402
 import domain_reconstruction  # noqa: E402
 import domain_reference  # noqa: E402
 import main_reference  # noqa: E402
-from utils import results, station_figures  # noqa: E402
+from utils import results  # noqa: E402
 
-plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 8})
+plt.rcParams.update(
+    {
+        "text.usetex": True,
+        "text.latex.preamble": r"\usepackage{amsmath,mathtools}",
+        "font.family": "serif",
+        "font.size": 8,
+    }
+)
 
 volts_per_kilometer_per_volt_per_meter = 1e3
 nanotesla_per_tesla = 1e9
@@ -26,10 +33,11 @@ color_bin_count = 10
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs("results/figures", exist_ok=True)
 reference = {
-    name: results.load_field_series("results/reference", name)
-    for name in "EB"
+    name: results.load_field_series("results/reference", name) for name in "EB"
 }
-reconstructed = {name: results.load_field_series("results/reconstruction", name) for name in "EB"}
+reconstructed = {
+    name: results.load_field_series("results/reconstruction", name) for name in "EB"
+}
 stations = np.load("results/stations.npz")
 measurement_times = stations["data_times"]
 ground_surface_z_index = (
@@ -51,29 +59,59 @@ station_km = (
 cell_km = domain_reference.cell_size / 1e3
 
 
-def horizontal_electric_field(run, time_index):
-    """|(E_x, E_y)| (V/km) at the centres of the surface cells of the physical domain."""
-    electric_x, electric_y = run["E"][time_index, :2, :, :, ground_surface_z_index]
-    cell_x = (electric_x[:-1, :-1] + electric_x[:-1, 1:]) / 2  # (i + 1/2, j + 1/2)
-    cell_y = (electric_y[:-1, :-1] + electric_y[1:, :-1]) / 2
-    return volts_per_kilometer_per_volt_per_meter * np.hypot(cell_x, cell_y)[physical]
+yee_offsets = {  # position of each component in its cell, in cells along x, y, z
+    "E": ((0.5, 0, 0), (0, 0.5, 0), (0, 0, 0.5)),
+    "B": ((0, 0.5, 0.5), (0.5, 0, 0.5), (0.5, 0.5, 0)),
+}
+unit_factors = {"E": volts_per_kilometer_per_volt_per_meter, "B": nanotesla_per_tesla}
+units = {"E": "V/km", "B": "nT"}
 
 
-def vertical_magnetic_field(run, time_index):
-    """B_z (nT) at the centres of the surface cells of the physical domain."""
+def component_nearest_to_surface(run, name, component_index, time_index):
+    """Component of E (V/km) or B (nT) on its nodes of the physical domain in the ground
+    nearest to the surface: z = 0 for the components on the planes of the nodes, z = -cell/2
+    for the components half a cell above the nodes (index k_g - 1, at k_g - 1/2)."""
+    z_offset = yee_offsets[name][component_index][2]
+    z_index = ground_surface_z_index - 1 if z_offset else ground_surface_z_index
     return (
-        nanotesla_per_tesla
-        * run["B"][time_index, 2, :, :, ground_surface_z_index][physical]
+        unit_factors[name]
+        * run[name][time_index, component_index, :, :, z_index][physical]
     )
 
 
-def show_map(axes, values, value_range, title, colorbar_label):
+def norm_at_top_cell_centres(run, name, time_index):
+    """|E| (V/km) or |B| (nT) at the centres (i + 1/2, j + 1/2, k_g - 1/2) of the top ground
+    cells of the physical domain: each component is averaged over its nodes of that cell
+    around the centre (along every axis where it lies on the node planes)."""
+    square_sum = 0
+    for component_index, offsets in enumerate(yee_offsets[name]):
+        values = run[name][
+            time_index,
+            component_index,
+            :,
+            :,
+            ground_surface_z_index - 1 : ground_surface_z_index + 1,
+        ]
+        for axis, offset in enumerate(offsets):
+            lower, upper = ([slice(None)] * 3 for _ in range(2))
+            lower[axis], upper[axis] = slice(None, -1), slice(1, None)
+            if offset == 0:
+                values = (values[tuple(lower)] + values[tuple(upper)]) / 2
+            elif axis == 2:
+                values = values[tuple(lower)]  # index k_g - 1, at k_g - 1/2
+        square_sum = square_sum + values[:, :, 0][physical] ** 2
+    return unit_factors[name] * np.sqrt(square_sum)
+
+
+def show_map(axes, values, x_offset, y_offset, value_range, colorbar_label):
+    """Values on the nodes (i + x_offset, j + y_offset) of the physical domain, in cells."""
     edges = np.linspace(*value_range, color_bin_count + 1)
+    x_count, y_count = values.shape
     extent_km = (
-        0,
-        domain_reference.domain_x_length / 1e3,
-        0,
-        domain_reference.domain_y_length / 1e3,
+        cell_km * (x_offset - 0.5),
+        cell_km * (x_count - 0.5 + x_offset),
+        cell_km * (y_offset - 0.5),
+        cell_km * (y_count - 0.5 + y_offset),
     )
     image = axes.imshow(
         values.T,
@@ -82,55 +120,86 @@ def show_map(axes, values, value_range, title, colorbar_label):
         cmap="viridis",
         norm=BoundaryNorm(edges, 256),
     )
-    axes.plot(
-        station_km[:, 0],
-        station_km[:, 1],
-        "w.",
-        markersize=6,
-    )
-    axes.set_title(title)
-    axes.set_xlabel(r"$x$ (km)")
-    axes.set_ylabel(r"$y$ (km)")
+    axes.plot(station_km[:, 0], station_km[:, 1], "w.", markersize=4)
     plt.colorbar(image, ax=axes, label=colorbar_label, ticks=edges[::2])
 
 
-# surface maps at the peak of the pulse, t = T/2
+# E and B in the top ground layer at the peak of the pulse, t = T/2
 peak_index = main_reference.measurement_count // 2 - 1
-figure, axes_grid = plt.subplots(2, 3, figsize=(10, 6.4))
-for axes_row, field, unit, symbol in [
-    (axes_grid[0], horizontal_electric_field, "V/km", r"|(E_x, E_y)|"),
-    (axes_grid[1], vertical_magnetic_field, "nT", r"B_z"),
-]:
-    reference_values = field(reference, peak_index)
-    reconstructed_values = field(reconstructed, peak_index)
+rows = [
+    (name, component_index, symbol)
+    for name in "EB"
+    for component_index, symbol in enumerate(
+        [f"{name}_x", f"{name}_y", f"{name}_z", rf"|\mathbf {name}|"]
+    )
+]
+figure, axes_grid = plt.subplots(
+    len(rows),
+    3,
+    figsize=(9, 2.3 * len(rows)),
+    sharex=True,
+    sharey=True,
+    layout="constrained",
+)
+for axes_row, (name, component_index, symbol) in zip(axes_grid, rows):
+    if component_index < 3:
+        x_offset, y_offset, z_offset = yee_offsets[name][component_index]
+        reference_values, reconstructed_values = (
+            component_nearest_to_surface(run, name, component_index, peak_index)
+            for run in (reference, reconstructed)
+        )
+    else:
+        x_offset, y_offset, z_offset = 0.5, 0.5, 0.5
+        reference_values, reconstructed_values = (
+            norm_at_top_cell_centres(run, name, peak_index)
+            for run in (reference, reconstructed)
+        )
+    plane = rf"z = {-cell_km * z_offset:g}\ \mathrm{{km}}" if z_offset else "z = 0"
     shared_range = (
         min(reference_values.min(), reconstructed_values.min()),
         max(reference_values.max(), reconstructed_values.max()),
     )
     difference = reconstructed_values - reference_values
+    unit = units[name]
     show_map(
-        axes_row[0], reference_values, shared_range, "reference", f"${symbol}$ ({unit})"
+        axes_row[0],
+        reference_values,
+        x_offset,
+        y_offset,
+        shared_range,
+        rf"${symbol}$ ({unit})",
     )
     show_map(
         axes_row[1],
         reconstructed_values,
+        x_offset,
+        y_offset,
         shared_range,
-        "reconstructed",
-        f"${symbol}$ ({unit})",
+        rf"${symbol}$ ({unit})",
     )
     show_map(
         axes_row[2],
         difference,
+        x_offset,
+        y_offset,
         (difference.min(), difference.max()),
-        "reconstructed $-$ reference",
-        f"difference ({unit})",
+        rf"${symbol}^{{\mathrm{{rec}}}} - {symbol}^{{\mathrm{{ref}}}}$ ({unit})",
     )
-figure.suptitle(f"Surface, $t = {measurement_times[peak_index]:.2f}$ s")
-figure.tight_layout()
+    axes_row[0].set_ylabel(rf"${symbol}$ at ${plane}$" + "\n" + r"$y$ (km)")
+for axes, column_title in zip(
+    axes_grid[0], ["reference", "reconstruction", r"reconstruction $-$ reference"]
+):
+    axes.set_title(column_title)
+for axes in axes_grid[-1]:
+    axes.set_xlabel(r"$x$ (km)")
+figure.suptitle(
+    rf"Top ground layer at $t = {measurement_times[peak_index]:.2f}$ s; "
+    r"$|\mathbf E|$, $|\mathbf B|$ at the cell centres; white dots: stations"
+)
 figure.savefig("results/figures/surface_maps.pdf")
 
-# differences over time in the ground, divided by the largest reference norm
-figure, axes = plt.subplots(figsize=(4.5, 3))
+# relative differences reconstruction - reference in the ground at the measurement times
+figure, axes = plt.subplots(figsize=(5.5, 4.2), layout="constrained")
 for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
     reconstructed_values, reference_values = (
         compare.ground_values(
@@ -146,30 +215,118 @@ for name, color in [("E", "tab:orange"), ("B", "tab:blue")]:
         compare.norms_per_time(reconstructed_values - reference_values)
         / compare.norms_per_time(reference_values).max(),
         color=color,
-        label=f"${name}$, ground",
+        marker=".",
+        markersize=3,
+        label=rf"$e_{{\mathbf {name}}}(t_m)$",
     )
-axes.set_xlabel(r"$t$ (s)")
-axes.set_ylabel("difference from the reference")
+axes.set_xlim(0, measurement_times[-1])
+axes.set_xlabel(rf"$t_m = m\,T/{main_reference.measurement_count}$ (s)")
+axes.set_ylabel(r"$e_{\mathbf F}(t_m)$")
+axes.grid(alpha=0.3)
 axes.legend()
-figure.tight_layout()
+axes.set_title(
+    r"$e_{\mathbf F}(t_m) \coloneqq "
+    r"\dfrac{\|\mathbf F^{\mathrm{rec}}(t_m) - \mathbf F^{\mathrm{ref}}(t_m)\|}"
+    r"{\max_{m'}\|\mathbf F^{\mathrm{ref}}(t_{m'})\|}, \qquad "
+    r"\|\mathbf F\|^2 \coloneqq \sum_{c \in \{x, y, z\}} \ "
+    r"\sum_{\text{nodes of } F_c \text{ in } \overline{\Omega}_g} F_c^2$"
+    "\n"
+    r"ref: reference run; rec: reconstruction; "
+    r"$\overline{\Omega}_g$: physical domain with $z \le 0$"
+)
 figure.savefig("results/figures/differences_in_time.pdf")
 
-# B at the stations: the data and the reconstruction, and their difference
-station_codes = [
-    f"cell ({station_i}, {station_j})"
-    for station_i, station_j in stations["station_nodes"] - domain_start
-]
-for file_name, plot_difference in [
-    ("stations_magnetic_field.pdf", False),
-    ("stations_magnetic_field_error.pdf", True),
-]:
-    station_figures.plot_stations(
-        measurement_times,
-        nanotesla_per_tesla * stations["data_field"],
-        nanotesla_per_tesla * stations["simulated_field"],
-        station_codes,
-        plot_difference,
-        measurement_times[0],
-        r"$t$ (s)",
-    ).savefig(f"results/figures/{file_name}")
+# B at the stations: data (the reference run) and reconstruction, and their difference
+station_count = len(station_km)
+half_cell_km = cell_km / 2  # B_x, B_y of the Yee grid lie half a cell above the surface
+component_headers = (
+    rf"$B_x$ (nT) at $z = {half_cell_km:g}$ km, from the boundary data",
+    rf"$B_y$ (nT) at $z = {half_cell_km:g}$ km, from the boundary data",
+    r"$B_z$ (nT) at $z = 0$, computed",
+)
+
+
+def create_station_figure(title):
+    """Map of the numbered stations on top, below one row per station and one column per
+    component of B, against t."""
+    figure = plt.figure(figsize=(10, 2.6 + 1.25 * station_count), layout="constrained")
+    map_figure, series_figure = figure.subfigures(
+        2, 1, height_ratios=(2.6, 1.25 * station_count)
+    )
+    map_axes = map_figure.subplots()
+    map_axes.plot(
+        station_km[:, 0],
+        station_km[:, 1],
+        "k.",
+        markersize=5,
+        label="stations on the surface $z = 0$",
+    )
+    for station_number, (station_x, station_y) in enumerate(station_km, start=1):
+        map_axes.annotate(
+            f"{station_number}",
+            (station_x, station_y),
+            xytext=(3, 3),
+            textcoords="offset points",
+        )
+    map_axes.set_xlim(0, domain_reference.domain_x_length / 1e3)
+    map_axes.set_ylim(0, domain_reference.domain_y_length / 1e3)
+    map_axes.set_aspect("equal")
+    map_axes.set_xlabel(r"$x$ (km)")
+    map_axes.set_ylabel(r"$y$ (km)")
+    axes_grid = series_figure.subplots(station_count, 3, sharex=True)
+    for axes, header in zip(axes_grid[0], component_headers):
+        axes.set_title(header)
+    for station_number, axes_row in enumerate(axes_grid, start=1):
+        axes_row[0].set_ylabel(f"station {station_number}")
+    for axes in axes_grid.flat:
+        axes.set_xlim(0, measurement_times[-1])
+        axes.grid(alpha=0.3)
+    for axes in axes_grid[-1]:
+        axes.set_xlabel(r"$t$ (s)")
+    map_figure.suptitle(title)
+    return figure, map_figure, axes_grid
+
+
+data_field = nanotesla_per_tesla * stations["data_field"]  # (times, stations, 3)
+reconstructed_field = nanotesla_per_tesla * stations["simulated_field"]
+
+figure, map_figure, axes_grid = create_station_figure(
+    r"$\mathbf B$ at the stations: data (reference run) and reconstruction"
+)
+for station_index, axes_row in enumerate(axes_grid):
+    for component_index, axes in enumerate(axes_row):
+        axes.plot(
+            measurement_times,
+            reconstructed_field[:, station_index, component_index],
+            color="tab:blue",
+            linewidth=1,
+            label="reconstruction",
+        )
+        axes.plot(
+            measurement_times,
+            data_field[:, station_index, component_index],
+            "k.",
+            markersize=2.5,
+            label=r"data $\overline{\mathbf B}(t_m)$",
+        )
+map_figure.axes[0].legend(
+    handles=map_figure.axes[0].get_lines() + axes_grid[0, 0].get_lines(),
+    loc="center left",
+    bbox_to_anchor=(1.1, 0.5),
+)
+figure.savefig("results/figures/stations_magnetic_field.pdf")
+
+figure, map_figure, axes_grid = create_station_figure(
+    r"$\mathbf B$ at the stations: reconstruction $-$ data"
+)
+for station_index, axes_row in enumerate(axes_grid):
+    for component_index, axes in enumerate(axes_row):
+        axes.axhline(0, color="gray", linewidth=0.5)
+        axes.plot(
+            measurement_times,
+            (reconstructed_field - data_field)[:, station_index, component_index],
+            color="tab:blue",
+            linewidth=1,
+        )
+figure.savefig("results/figures/stations_magnetic_field_error.pdf")
 print("figures in results/figures/")
