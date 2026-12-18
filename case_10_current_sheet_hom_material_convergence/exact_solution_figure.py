@@ -1,3 +1,4 @@
+
 import main
 import matplotlib
 import matplotlib.pyplot as plt
@@ -8,7 +9,7 @@ matplotlib.use("Agg")
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 9})
 
 wave_speed = 1 / np.sqrt(
-    main.vacuum_permeability * main.relative_permittivity * main.vacuum_permittivity
+    main.vacuum_permeability * main.relative_permittivity[0] * main.vacuum_permittivity
 )
 front_reach = wave_speed * main.run_time
 height = np.linspace(-1.1 * front_reach, 1.1 * front_reach, 2201)

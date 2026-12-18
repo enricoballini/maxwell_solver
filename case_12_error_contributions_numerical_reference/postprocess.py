@@ -19,7 +19,7 @@ quadrature_points_reference_solution = 32
 def reference_solution(x, y, z, time):
     """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
     height = np.broadcast_to(z - main.sheet_z, np.broadcast(x, y, z).shape)
-    permittivity = main.relative_permittivity * main.vacuum_permittivity
+    permittivity = main.relative_permittivity[0] * main.vacuum_permittivity
     wave_speed = 1 / np.sqrt(main.vacuum_permeability * permittivity)
     damping_rate = main.conductivity / (2 * permittivity)
     arrival_time = np.abs(height) / wave_speed

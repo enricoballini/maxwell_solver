@@ -34,7 +34,7 @@ sheet_z = (
 )  # m, on J_x nodes at every refinement
 
 # uniform medium
-relative_permittivity = 1
+relative_permittivity = (1, 1, 1)
 conductivity = 2e-7  # S/m
 
 # convergence studies: factors dividing cell_size and time_step
@@ -76,6 +76,23 @@ def results_folder(space_refinement, time_refinement):
     return f"results/space{space_refinement}_time{time_refinement}"
 
 
+def check_inputs(cell_size, simulation_time_step):
+    """Raise if the domain lengths, alpha_max or the time step are not valid for this cell size."""
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        simulation_time_step,
+        cell_size,
+        relative_permittivity,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+    assert (sheet_z / cell_size).is_integer(), "sheet not on J_x nodes"
+
+
 if __name__ == "__main__":
     fdtd.reset_gpu()
 
@@ -101,19 +118,7 @@ if __name__ == "__main__":
             flush=True,
         )
 
-        preprocess.check_domain_lengths(
-            (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
-            grid.cell_size,
-        )
-        preprocess.check_alpha_max(alpha_max)
-        preprocess.check_time_step(
-            refined_time_step,
-            grid.cell_size,
-            (relative_permittivity,) * 3,
-            vacuum_permeability,
-            vacuum_permittivity,
-        )
-        assert (sheet_z / grid.cell_size).is_integer(), "sheet not on J_x nodes"
+        check_inputs(grid.cell_size, refined_time_step)
         sheet_node = domain.node_index(sheet_z, space_refinement)
 
         boundary_condition_data_per_face = {}  # no PMC, only PML
@@ -122,7 +127,7 @@ if __name__ == "__main__":
             vacuum_permeability=vacuum_permeability,
             vacuum_permittivity=vacuum_permittivity,
             conductivity=(conductivity,) * 3,
-            relative_permittivity=(relative_permittivity,) * 3,
+            relative_permittivity=relative_permittivity,
             #
             grid=grid,
             time_step=refined_time_step,

@@ -17,7 +17,7 @@ from utils import preprocess
 speed_of_light = 299792458  # m/s
 vacuum_permeability = 4 * np.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
-relative_permittivity = 1
+relative_permittivity = (1, 1, 1)
 
 time_step = 0.99 * domain_reference.cell_size / (np.sqrt(3) * speed_of_light)  # s
 step_count = 150_000  # half of the time window of case_3
@@ -220,11 +220,8 @@ def choose_station_nodes(station_count, station_seed, grid):
     ) + np.array(grid.domain_start[:2])
 
 
-if __name__ == "__main__":
-    fdtd.reset_gpu()
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    os.makedirs("../results/reference", exist_ok=True)
-
+def check_inputs():
+    """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (
             domain_reference.domain_x_length,
@@ -237,10 +234,18 @@ if __name__ == "__main__":
     preprocess.check_time_step(
         time_step,
         domain_reference.cell_size,
-        (relative_permittivity,) * 3,
+        relative_permittivity,
         vacuum_permeability,
         vacuum_permittivity,
     )
+
+
+if __name__ == "__main__":
+    fdtd.reset_gpu()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs("../results/reference", exist_ok=True)
+
+    check_inputs()
 
     grid = domain_reference.reference_grid
     ground_conductivity = create_ground_conductivity(
@@ -261,7 +266,7 @@ if __name__ == "__main__":
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
-        relative_permittivity=(relative_permittivity,) * 3,
+        relative_permittivity=relative_permittivity,
         #
         grid=grid,
         time_step=time_step,

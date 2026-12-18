@@ -77,10 +77,10 @@ def compute_potential_gradient_norm():
 
 def print_distances(distances, potential_gradient_norm):
     decay_per_step = (
-        2 * main.vacuum_permittivity * main.relative_permittivity
+        2 * main.vacuum_permittivity * main.relative_permittivity[0]
         - main.conductivity * main.time_step
     ) / (
-        2 * main.vacuum_permittivity * main.relative_permittivity
+        2 * main.vacuum_permittivity * main.relative_permittivity[0]
         + main.conductivity * main.time_step
     )
     for sample in (

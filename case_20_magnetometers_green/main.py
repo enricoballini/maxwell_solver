@@ -15,7 +15,7 @@ from utils import preprocess, results
 speed_of_light = 299792458  # m/s
 vacuum_permeability = 4 * np.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
-relative_permittivity = 1
+relative_permittivity = (1, 1, 1)
 
 # time
 time_step = 0.99 * domain.cell_size / (np.sqrt(3) * speed_of_light)  # s
@@ -296,10 +296,8 @@ def invert_measurements(station_nodes):
     return data, green_matrix, amplitudes
 
 
-if __name__ == "__main__":
-    fdtd.reset_gpu()
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
-
+def check_inputs():
+    """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         domain.cell_size,
@@ -308,10 +306,17 @@ if __name__ == "__main__":
     preprocess.check_time_step(
         time_step,
         domain.cell_size,
-        (relative_permittivity,) * 3,
+        relative_permittivity,
         vacuum_permeability,
         vacuum_permittivity,
     )
+
+
+if __name__ == "__main__":
+    fdtd.reset_gpu()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+
+    check_inputs()
 
     grid = domain.grid
     ground_conductivity = create_ground_conductivity(
@@ -357,7 +362,7 @@ if __name__ == "__main__":
             vacuum_permeability=vacuum_permeability,
             vacuum_permittivity=vacuum_permittivity,
             conductivity=conductivity,
-            relative_permittivity=(relative_permittivity,) * 3,
+            relative_permittivity=relative_permittivity,
             #
             grid=grid,
             time_step=time_step,

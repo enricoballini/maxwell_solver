@@ -29,7 +29,7 @@ peak_sheet_current = 1  # A/m, reached at run_time
 sheet_z = domain.pml_width + 0.3 * domain.domain_z_length  # m, on J_x nodes
 
 # uniform medium; charge relaxation time tau = eps0 / sigma
-relative_permittivity = 1
+relative_permittivity = (1, 1, 1)
 conductivity = 2e-7  # S/m
 relaxation_time = vacuum_permittivity / conductivity  # s
 
@@ -95,7 +95,7 @@ def source_current_run_2(position, time):
         # the update of E does E -= 2 dt / (2 eps0 + sigma dt) J
         current_density -= (
             discrete_gradient_of_potential(position)
-            * (2 * vacuum_permittivity * relative_permittivity + conductivity * time_step)
+            * (2 * vacuum_permittivity * relative_permittivity[0] + conductivity * time_step)
             / (2 * time_step)
         )
     return current_density
@@ -103,6 +103,23 @@ def source_current_run_2(position, time):
 
 # output
 steps_between_output_saves = 1
+
+
+def check_inputs():
+    """Raise if the domain lengths, alpha_max or the time step are not valid."""
+    preprocess.check_domain_lengths(
+        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
+        domain.cell_size,
+    )
+    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_time_step(
+        time_step,
+        domain.cell_size,
+        relative_permittivity,
+        vacuum_permeability,
+        vacuum_permittivity,
+    )
+    assert (sheet_z / domain.cell_size).is_integer(), "sheet not on J_x nodes"
 
 
 if __name__ == "__main__":
@@ -115,19 +132,7 @@ if __name__ == "__main__":
         f"= {relaxation_time / time_step:.2f} time steps",
         flush=True,
     )
-    preprocess.check_domain_lengths(
-        (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
-        domain.cell_size,
-    )
-    preprocess.check_alpha_max(alpha_max)
-    preprocess.check_time_step(
-        time_step,
-        domain.cell_size,
-        (relative_permittivity,) * 3,
-        vacuum_permeability,
-        vacuum_permittivity,
-    )
-    assert (sheet_z / domain.cell_size).is_integer(), "sheet not on J_x nodes"
+    check_inputs()
 
     grid = domain.grid
 
@@ -144,7 +149,7 @@ if __name__ == "__main__":
             vacuum_permeability=vacuum_permeability,
             vacuum_permittivity=vacuum_permittivity,
             conductivity=(conductivity,) * 3,
-            relative_permittivity=(relative_permittivity,) * 3,
+            relative_permittivity=relative_permittivity,
             #
             grid=grid,
             time_step=time_step,

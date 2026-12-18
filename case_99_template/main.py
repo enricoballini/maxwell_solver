@@ -9,7 +9,7 @@ from utils import preprocess
 speed_of_light = 1.0
 vacuum_permeability = 1.0
 vacuum_permittivity = 1.0
-relative_permittivity = 1.0
+relative_permittivity = (1, 1, 1)
 
 # time
 time_step = 0.99 * domain.cell_size / (np.sqrt(3) * speed_of_light)  # stability limit
@@ -70,7 +70,7 @@ if __name__ == "__main__":
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
         conductivity=conductivity,
-        relative_permittivity=(relative_permittivity,) * 3,
+        relative_permittivity=relative_permittivity,
         #
         grid=grid,
         time_step=time_step,
