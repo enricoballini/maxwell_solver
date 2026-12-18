@@ -23,6 +23,8 @@ relative_permittivity = (1, 1, 1)
 time_step = 0.99 * domain_reconstruction.cell_size / (np.sqrt(3) * speed_of_light)  # s
 step_count = 150_000
 
+print(f"\nfinal time = {time_step * step_count}")
+
 # boundary conditions: PML on five faces, as in the reference run
 alpha_max = 1e-8
 pml_grading_order = 3
@@ -31,7 +33,7 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 # stations: random cells of the ground, the magnetometer at the centre of the cell
-station_count = 5  # n_stations
+station_count = 30  # n_stations
 station_seed = 0
 
 # measurement times: equally spaced, the last one at the end of the time window
@@ -40,6 +42,7 @@ measurement_interval = step_count // measurement_count  # steps
 measurement_times = (
     measurement_interval * np.arange(1, measurement_count + 1) * time_step
 )  # s
+T = step_count * time_step  # s, T of the notes: the last measurement time
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -52,9 +55,7 @@ projection_scale_factor = 1  # length factor at the center
 # boundary data
 interpolation_exponent = 4  # p
 gradient_correction_factor = 1  # nu
-ramp_start_time = (
-    0.0  # s, quiet start: B = 0 until here, linear ramp to the first measurement
-)
+t_minus = -T  # s, t_- of the notes: B = 0 until here, then linear ramp to t_0
 
 # output
 steps_between_output_saves = measurement_interval
@@ -206,7 +207,7 @@ if __name__ == "__main__":
 
     boundary_condition_data_per_face = {
         "z_high": interpolation.make_boundary_data(
-            measurement_times, boundary_fields, ramp_start_time, time_step
+            measurement_times, boundary_fields, t_minus, time_step
         )
     }
 
@@ -230,6 +231,11 @@ if __name__ == "__main__":
         add_sources_hook=None,
     )
 
+    # from t_- to t = 0: the ramp of the boundary data, no output
+    print(f"ramp from t_- = {t_minus:.2f} s to t = 0", flush=True)
+    solver.advance_n_timestep(simulation=simulation, n=round(-t_minus / time_step))
+
+    # from t = 0 to T: output at the measurement times, step indices counted from t = 0
     for first_step_idx in range(0, step_count, steps_between_output_saves):
         E, B = solver.advance_n_timestep(
             simulation=simulation, n=steps_between_output_saves

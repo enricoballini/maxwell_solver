@@ -20,7 +20,7 @@ def compute_data_at_samples(station_field, sample_times):
     return nanotesla * np.array(
         [
             interpolation.interpolate_in_time(
-                main.data_step_times, station_field, sample_time, main.ramp_start_time
+                main.data_step_times, station_field, sample_time, main.t_minus
             )
             for sample_time in sample_times
         ]
@@ -53,7 +53,7 @@ if __name__ == "__main__":
         main.step_count + 1,
         main.steps_between_output_saves,
     )
-    sample_times = sample_steps * main.time_step
+    sample_times = main.t_minus + sample_steps * main.time_step
     data = compute_data_at_samples(station_field, sample_times)
     simulated = sample_simulated_field(station_positions, sample_steps)
     minutes_after_t0 = (sample_times - main.data_step_times[0]) / seconds_per_minute

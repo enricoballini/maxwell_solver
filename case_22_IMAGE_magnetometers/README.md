@@ -17,10 +17,11 @@ Every parameter is at the top of `main.py`.
 
 ## Parameters of the time axis
 
-`window_start_time`, `window_duration` (the simulated data window $[t_0, T]$), `ramp_duration` ($t_0 - t_-$,
-linear ramp from zero), `downsample_interval` (block means of the 10 s data, at least 10 s).
+`window_start_time` ($t_0 = 0$), `window_duration` (the data window $[t_0, T]$), `downsample_interval` (block means
+of the 10 s data, at least 10 s). The simulation starts at $t_- = -T$ (`t_minus`) and the data grow linearly from zero
+between $t_-$ and $t_0$.
 Cost on the laptop GPU, about 1 ms per step (1.3 million nodes): 1 min = 3.1e6 steps = 50 min. The default
-(1 h ramp, 10 min window) is 2.2e8 steps, about 2.5 days.
+(10 min window, so $t_- = -10$ min) is 6.3e7 steps, about 17 h.
 
 ## Run
 

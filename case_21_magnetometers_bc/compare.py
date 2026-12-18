@@ -49,7 +49,10 @@ def ground_values(fields, ground_surface_z_index, field_name, grid):
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    assert main_reconstruction.steps_between_output_saves == main_reference.measurement_interval
+    assert (
+        main_reconstruction.steps_between_output_saves
+        == main_reference.measurement_interval
+    )
 
     reference_grid = domain_reference.reference_grid
     ground_grid = domain_reconstruction.ground_grid
@@ -90,8 +93,7 @@ if __name__ == "__main__":
     station_positions = cell_size * (station_nodes + 0.5)  # m from the node (0, 0)
 
     reference_fields = {
-        name: results.load_field_series("results/reference", name)
-        for name in "EB"
+        name: results.load_field_series("results/reference", name) for name in "EB"
     }
     reconstructed_fields = {
         name: results.load_field_series("results/reconstruction", name) for name in "EB"
@@ -116,7 +118,7 @@ if __name__ == "__main__":
         data_field=data,
         sample_times=main_reference.measurement_times,
         simulated_field=reconstructed_data,
-        ramp_start_time=main_reconstruction.ramp_start_time,
+        t_minus=main_reconstruction.t_minus,
         reference_amplitudes=[
             main_reference.compute_reference_amplitudes(time)
             for time in main_reference.measurement_times

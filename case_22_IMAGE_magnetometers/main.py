@@ -38,7 +38,6 @@ pml_sigma_max_factor = 0.8
 data_date = "20240510"  # YYYYMMDD, UT
 window_start_time = "22:30:00"  # UT, t_0
 window_duration = 600  # s, T - t_0
-ramp_duration = 3600  # s, t_0 - t_-, rounded to a whole number of downsample intervals
 downsample_interval = 60  # s
 data_header_line_count = 2
 tesla_per_nanotesla = 1e-9
@@ -48,18 +47,16 @@ grid_component_signs = (1, 1, -1)
 interpolation_exponent = 4  # p
 gradient_correction_factor = 1  # nu
 
-# time axis: t = 0 at t_-, t_0 after ramp_steps; data and output on multiples of steps_between_output_saves
+# time axis: t = 0 at t_0 (window_start_time); the simulation starts at t_-, step n at
+# t_- + n time_step; data and output on multiples of steps_between_output_saves
 steps_between_output_saves = round(downsample_interval / time_step)
-ramp_steps = steps_between_output_saves * round(
-    ramp_duration / (steps_between_output_saves * time_step)
-)
 data_time_count = round(window_duration / downsample_interval) + 1
-window_steps = steps_between_output_saves * (data_time_count - 1)
-step_count = ramp_steps + window_steps
 data_step_times = (
-    ramp_steps + steps_between_output_saves * np.arange(data_time_count)
-) * time_step  # s
-ramp_start_time = 0.0  # s
+    steps_between_output_saves * np.arange(data_time_count) * time_step
+)  # s, the first one is t_0 = 0
+T = data_step_times[-1]  # s, T of the notes: the last data time
+t_minus = -T  # s, t_- of the notes: B = 0 until here, linear ramp to t_0
+step_count = round((T - t_minus) / time_step)
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -300,7 +297,9 @@ if __name__ == "__main__":
     )
     assert ground_conductivity.shape[2] == ground_layer_count
     assert ground_surface_z_index == grid.shape[2] - 2  # the wall of the top face
-    conductivity = create_full_grid_conductivity(ground_conductivity, air_conductivity, grid)
+    conductivity = create_full_grid_conductivity(
+        ground_conductivity, air_conductivity, grid
+    )
 
     # boundary data on the plane of the top face at every data time
     _, station_positions, station_field = read_station_data()
@@ -315,12 +314,12 @@ if __name__ == "__main__":
     )
     boundary_condition_data_per_face = {
         "z_high": interpolation.make_boundary_data(
-            data_step_times, boundary_fields, ramp_start_time, time_step
+            data_step_times, boundary_fields, t_minus, time_step
         )
     }
     print(
-        f"{step_count} steps of {time_step:.2e} s: ramp {ramp_steps * time_step:.0f} s, "
-        f"window {window_steps * time_step:.0f} s, output every {steps_between_output_saves} steps",
+        f"{step_count} steps of {time_step:.2e} s from t_- = {t_minus:.0f} s to T = {T:.0f} s, "
+        f"output every {steps_between_output_saves} steps",
         flush=True,
     )
 

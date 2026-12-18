@@ -95,20 +95,18 @@ def interpolate_in_space(
     return interpolated
 
 
-def interpolate_in_time(data_times, data_fields, time, ramp_start_time):
+def interpolate_in_time(data_times, data_fields, time, t_minus):
     """The data at one time: piecewise linear between the data times, zero before the ramp.
 
     data_times: ascending, data_times[0] = t_0, data_times[-1] = T; data_fields: one array per
     data time, shape (times, ...). On [t_0, T] the field is linear between the two neighbouring
-    data times. On [ramp_start_time, t_0] it grows linearly from 0 to its value at t_0; before
-    ramp_start_time it is 0; after T it keeps the value at T.
+    data times. On [t_minus, t_0] it grows linearly from 0 to its value at t_0; before
+    t_minus it is 0; after T it keeps the value at T.
     """
-    if time <= ramp_start_time:
+    if time <= t_minus:
         return np.zeros_like(data_fields[0])
     if time < data_times[0]:
-        return (
-            (time - ramp_start_time) / (data_times[0] - ramp_start_time)
-        ) * data_fields[0]
+        return ((time - t_minus) / (data_times[0] - t_minus)) * data_fields[0]
     if time >= data_times[-1]:
         return data_fields[-1]
     next_index = np.searchsorted(data_times, time, side="right")
@@ -157,13 +155,14 @@ def create_boundary_fields(
     return boundary_fields / vacuum_permeability
 
 
-def make_boundary_data(data_times, boundary_fields, ramp_start_time, time_step):
-    """boundary_condition_data_per_face function of the top face: H_x, H_y (A/m) at t_{n+1/2} = (n + 1/2) time_step,
-    from the data at data_times (s) and the ramp from ramp_start_time (s)."""
+def make_boundary_data(data_times, boundary_fields, t_minus, time_step):
+    """boundary_condition_data_per_face function of the top face: H_x, H_y (A/m) at
+    t_{n+1/2} = t_minus + (n + 1/2) time_step, from the data at data_times (s) and the ramp
+    from t_minus (s). The simulation starts at t_minus: step n is at t_minus + n time_step."""
 
     def boundary_data(step):
         field = interpolate_in_time(
-            data_times, boundary_fields, (step + 0.5) * time_step, ramp_start_time
+            data_times, boundary_fields, t_minus + (step + 0.5) * time_step, t_minus
         )
         return field[0], field[1]
 

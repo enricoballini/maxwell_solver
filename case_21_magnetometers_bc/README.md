@@ -44,7 +44,7 @@ results can be compared:
    above the surface, $B_z$ on it).
 3. **Boundary data** on the top face (`utils/interpolation.py`): Shepard weights with gradient correction
    ($p = 4$, $\nu = 1$) in space at every measurement time; piecewise linear in time between the measurement times
-   and a linear ramp from $\mathbf B = 0$ at $t = 0$ (quiet start, `ramp_start_time`) to the first one.
+   and a linear ramp from $\mathbf B = 0$ at $t_- = -T$ (`t_minus`) to the first one; the reconstruction starts at $t_-$.
 4. **Reconstruction**: the ground alone, no ionospheric current, zero fields at $t = 0$. Box of 600 km x 600 km x
    70 km (six ground layers and the surface plane), `boundary_condition_per_face`: top face `pmc`, the five others `pml`. The grid
    is 80 x 80 x 18 nodes: the first 17 layers along $z$ are those of the reference grid, the 18th is the outer layer
