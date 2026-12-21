@@ -35,6 +35,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # Tab "Reference fields": E and B of the reference run (outline of the volume, white arrows giving the direction, horizontal slice on the first node plane with z >= 0:
 # E at z = 0, B at z = 5 km, log scale; the range of the scale is the 1st to the 99th percentile in the physical domain, the PML is above it), the reference sheet current (arrows on z = z0, length and colour |K|), the stations (white crosses),
 # the center of the map projection, parallels and meridians. Loaded but hidden: the fields of the reconstruction and their difference from the reference, the boundary data, the grids.
+# Tab "Source current": the reference sheet current seen from above, |K| on z = z0 with the arrows (length proportional to |K|, black), stations as white crosses, the physical domain as a white box.
 # Tab "Boundary data": B_x, B_y on the plane k_g + 1/2 (z = 5 km) seen from above, the reference (left) and the interpolation of the station values (right), the boundary data of the
 # reconstruction; each with its own linear colour scale and arrow length, white arrows along B, stations as white crosses.
 # Tabs "Comparison E" (|E| at z = -10 km) and "Comparison B" (|B| at z = -5 km), one cell below the surface, in the ground: the physical domain seen from above, reference (left),
@@ -242,7 +243,7 @@ def array_magnitudes(source: Any, array_name: str, times: list[float]) -> np.nda
 largest_current = {"reference_current": array_magnitudes(sources["reference_current"], "reference_current", [peak_time]).max()}
 arrow_spacing = current_arrow_stride * domain_reference.cell_size / 1e3  # km
 
-reference_arrows = add_plane_arrows("reference_current_3d", sources["reference_current"], "reference_current")
+reference_arrows = add_plane_arrows("reference_current", sources["reference_current"], "reference_current")
 reference_arrows.ScaleArray = ["POINTS", "reference_current"]
 reference_arrows.VectorScaleMode = "Scale by Magnitude"
 reference_arrows.ScaleFactor = arrow_spacing / largest_current["reference_current"]
@@ -284,6 +285,26 @@ paraview_scene.label_axes(view)
 bounds = sources["pml_outer_box"].GetDataInformation().GetBounds()
 paraview_scene.set_camera(view, [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, 0], [-2500, -4800, 3200])
 domain_bounds = bounds
+
+current_view = CreateView("RenderView")
+AssignViewToLayout(view=current_view, layout=CreateLayout("Source current"), hint=0)
+sheet_display = Show(sources["reference_current"], current_view)
+sheet_display.Representation = "Surface"
+ColorBy(sheet_display, ("POINTS", "reference_current", "Magnitude"))
+sheet_display.Ambient, sheet_display.Diffuse = 1.0, 0.0
+sheet_display.SetScalarBarVisibility(current_view, True)
+current_bar = paraview_scene.set_color_scale(current_view, "reference_current", "|K| reference (A/m)", [0.0, largest_current["reference_current"]], log_scale=False, bin_count=color_bin_count)
+current_bar.WindowLocation = "Lower Right Corner"
+sheet_height = sources["reference_current"].GetDataInformation().GetBounds()[4]
+current_arrows_display = Show(reference_arrows, current_view)
+current_arrows_display.ColorArrayName = ["POINTS", ""]
+current_arrows_display.AmbientColor = current_arrows_display.DiffuseColor = [0.0, 0.0, 0.0]
+current_arrows_display.Translation = [0, 0, arrow_spacing]
+show_stations(current_view, sheet_height + arrow_spacing)
+box_bottom = sources["physical_domain_box"].GetDataInformation().GetBounds()[4]
+show_white(sources["physical_domain_box"], current_view).Translation = [0, 0, sheet_height + arrow_spacing - box_bottom]  # above the sheet, seen from above
+add_title(current_view, "reference_current_title", "reference current", domain_bounds)
+look_from_above(current_view, domain_bounds, scalar_bar_room, panel_aspect_ratio=1.5)
 
 boundary_names = ["reference_boundary", "reconstructed_boundary"]
 largest_boundary = {name: array_magnitudes(sources[name], name, [peak_time]).max() for name in boundary_names}
