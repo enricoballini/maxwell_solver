@@ -1,6 +1,7 @@
 # ruff: noqa: I001
 import json
 import os
+from collections.abc import Callable
 from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
@@ -9,6 +10,7 @@ from scipy.interpolate import BSpline
 from scipy.spatial import cKDTree
 from src import fdtd, solver
 from utils import preprocess, results
+from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
 # The reference current and the reconstruction are described in README.md.
@@ -63,7 +65,11 @@ surface_index = domain.grid.domain_start[2] + ground_layer_count
 sheet_node = surface_index + round(sheet_height / domain.cell_size)
 
 
-def nearest_data_point_indices(data_points, cell_size, node_shape):
+def nearest_data_point_indices(
+    data_points: np.ndarray,
+    cell_size: float,
+    node_shape: tuple[int, int],
+) -> np.ndarray:
     """Copied from J. Vaverka's script, k-d tree instead of its loop:
     /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
     """
@@ -72,13 +78,13 @@ def nearest_data_point_indices(data_points, cell_size, node_shape):
 
 
 def create_ground_conductivity(
-    conductivity_file,
-    grid,
-    projection_center_latitude,
-    projection_center_longitude,
-    projection_scale_factor,
-    earth_radius,
-):
+    conductivity_file: str,
+    grid: Grid,
+    projection_center_latitude: float,
+    projection_center_longitude: float,
+    projection_scale_factor: float,
+    earth_radius: float,
+) -> np.ndarray:
     """Conductivity (S/m) of the ground in the physical domain.
 
     Shape (nodes along x, nodes along y, layers), the bottom layer first.
@@ -112,7 +118,11 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray,
+    air_conductivity: float,
+    grid: Grid,
+) -> np.ndarray:
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
@@ -136,7 +146,12 @@ def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
-def cubic_b_spline(spline_index, spline_count, length, positions):
+def cubic_b_spline(
+    spline_index: int,
+    spline_count: int,
+    length: float,
+    positions: np.ndarray,
+) -> np.ndarray:
     """B-spline number spline_index (from 0) of spline_count on [0, length].
 
     Uniform knots; every spline, and its two derivatives, vanishes at 0 and length.
@@ -146,7 +161,11 @@ def cubic_b_spline(spline_index, spline_count, length, positions):
     return np.nan_to_num(BSpline.basis_element(knots, extrapolate=False)(positions))
 
 
-def create_shape_currents(spline_count_x, spline_count_y, grid):
+def create_shape_currents(
+    spline_count_x: int,
+    spline_count_y: int,
+    grid: Grid,
+) -> tuple[np.ndarray, np.ndarray]:
     """Current densities r_a of the shapes on the Ex and Ey edges of the sheet.
 
     r_a = curl(psi_a e_z) / cell_size with psi_a = B_i(x) B_j(y) and a = i
@@ -179,7 +198,10 @@ def create_shape_currents(spline_count_x, spline_count_y, grid):
     return current_x, current_y
 
 
-def create_polynomial_pulse(times, duration):
+def create_polynomial_pulse(
+    times: float | np.ndarray,
+    duration: float,
+) -> float | np.ndarray:
     """16 s^2 (1 - s)^2 with s = times / duration: grows from 0 to 1 at the middle of
     the duration and decreases back to 0 at its end.
     """
@@ -187,7 +209,11 @@ def create_polynomial_pulse(times, duration):
     return 16 * scaled_times**2 * (1 - scaled_times) ** 2
 
 
-def create_hats(time, center_times, half_width):
+def create_hats(
+    time: float,
+    center_times: np.ndarray,
+    half_width: float,
+) -> np.ndarray:
     """Hat functions at time, shape (len(center_times),).
 
     Each one is 1 at its center time and 0 farther than half_width from it.
@@ -196,10 +222,13 @@ def create_hats(time, center_times, half_width):
 
 
 # source current
-def make_source_current(shape_currents, compute_amplitudes):
+def make_source_current(
+    shape_currents: tuple[np.ndarray, np.ndarray],
+    compute_amplitudes: Callable[[float], np.ndarray],
+) -> Callable[[np.ndarray, float], np.ndarray]:
     """source_current(position, time) of the sheet with the stream function amplitudes (A) compute_amplitudes(time), one per shape."""
 
-    def source_current(position, time):
+    def source_current(position: np.ndarray, time: float) -> np.ndarray:
         """J (A/m^2) at position (x, y, z) and time: sum_a amplitudes[a] r_a on the plane of the sheet.
 
         shape_currents = (r_a on the Ex edges, r_a on the Ey edges), constant over each cell.
@@ -219,15 +248,19 @@ def make_source_current(shape_currents, compute_amplitudes):
     return source_current
 
 
-def compute_reference_amplitudes(time):
+def compute_reference_amplitudes(time: float) -> np.ndarray:
     return reference_current * create_polynomial_pulse(time, duration) * np.ones(shape_count)
 
 
-def compute_hats(time):
+def compute_hats(time: float) -> np.ndarray:
     return create_hats(time, measurement_times, measurement_interval * time_step)
 
 
-def choose_station_nodes(station_count, station_seed, grid):
+def choose_station_nodes(
+    station_count: int,
+    station_seed: int,
+    grid: Grid,
+) -> np.ndarray:
     """Grid indices (i, j) of station_count different random cells of the physical
     domain, shape (station_count, 2).
     """
@@ -239,7 +272,11 @@ def choose_station_nodes(station_count, station_seed, grid):
     ) + np.array(grid.domain_start[:2])
 
 
-def sample_stations(magnetic_fields, station_nodes, surface_index):
+def sample_stations(
+    magnetic_fields: np.ndarray,
+    station_nodes: np.ndarray,
+    surface_index: int,
+) -> np.ndarray:
     """R_u: B_x, B_y, B_z (T) on the three faces of every station cell on the ground.
 
     magnetic_fields: (times, 3, *grid_shape). B_z is on the ground, B_x and B_y are half
@@ -251,7 +288,7 @@ def sample_stations(magnetic_fields, station_nodes, surface_index):
     ).astype(float)
 
 
-def assemble_green_matrix(green_station_values):
+def assemble_green_matrix(green_station_values: np.ndarray) -> np.ndarray:
     """G from the station values of the Green's functions of the first measurement time.
 
     green_station_values: (shapes, times, stations, 3). The Green's function of a later
@@ -274,7 +311,9 @@ def assemble_green_matrix(green_station_values):
     return green_matrix
 
 
-def invert_measurements(station_nodes):
+def invert_measurements(
+    station_nodes: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Solves G f_mu = data with the saved fields of the reference and of the Green's functions.
 
     Returns the data (T) (times, stations, 3), G and the amplitudes f_mu (A) (times, shapes).
@@ -297,7 +336,7 @@ def invert_measurements(station_nodes):
     return data, green_matrix, amplitudes
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
@@ -350,13 +389,13 @@ if __name__ == "__main__":
         elif run_name in green_names:
             shape_amplitudes = np.eye(shape_count)[green_names.index(run_name)]
 
-            def compute_amplitudes(time):
+            def compute_amplitudes(time: float) -> np.ndarray:
                 return compute_hats(time)[0] * shape_amplitudes
 
         else:
             _, _, reconstructed_amplitudes = invert_measurements(station_nodes)
 
-            def compute_amplitudes(time):
+            def compute_amplitudes(time: float) -> np.ndarray:
                 return compute_hats(time) @ reconstructed_amplitudes
 
         simulation = solver.create_simulation(

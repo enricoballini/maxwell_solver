@@ -7,6 +7,7 @@ import h5py
 import numpy as np
 from src import fdtd, solver
 from utils import preprocess
+from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
 
@@ -45,7 +46,9 @@ air_conductivity = 0.0  # S/m
 steps_between_output_saves = 10_000  # steps
 
 
-def create_ground_conductivity(soil_labels_file, soil_materials_file, cell_size):
+def create_ground_conductivity(
+    soil_labels_file: str, soil_materials_file: str, cell_size: float
+) -> np.ndarray:
     """Conductivity (S/m) of the ground nodes: (nodes along x, along y, ground layers)."""
     with h5py.File(soil_labels_file) as soil_file:
         assert (soil_file.attrs["dx_dy_dz"] == cell_size).all()
@@ -55,7 +58,9 @@ def create_ground_conductivity(soil_labels_file, soil_materials_file, cell_size)
     return conductivity_by_label[soil_labels]
 
 
-def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray, air_conductivity: float, grid: Grid
+) -> np.ndarray:
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
@@ -76,7 +81,7 @@ def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
 
 
 # source current
-def line_current(time):
+def line_current(time: float | np.ndarray) -> float | np.ndarray:
     """Gaussian line current (A) at time."""
     current_peak = 100e3  # A
     current_peak_time = 5  # s
@@ -88,7 +93,7 @@ def line_current(time):
     )
 
 
-def source_current(position, time):
+def source_current(position: np.ndarray, time: float) -> np.ndarray:
     """J (A/m^2) at position (x, y, z) and time: the line current along x on the nodes current_indices."""
     x, y, z = position
     cell_size = domain.cell_size
@@ -105,7 +110,7 @@ def source_current(position, time):
     return current_density
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),

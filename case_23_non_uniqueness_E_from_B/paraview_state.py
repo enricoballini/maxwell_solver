@@ -2,6 +2,7 @@ import glob
 import os
 import sys
 from pdb import set_trace as st
+from typing import Any
 
 import numpy as np
 from paraview.simple import (
@@ -53,7 +54,7 @@ middle_slice = (
 )
 
 
-def load_slices(run_number, field_name):
+def load_slices(run_number: int, field_name: str) -> np.ndarray:
     """The field of every saved step on middle_slice, shape (step, component, y, z)."""
     file_names = sorted(
         glob.glob(os.path.join(case_folder, "results", f"run_{run_number}", f"{field_name}_*.npy"))
@@ -61,7 +62,7 @@ def load_slices(run_number, field_name):
     return np.array([np.load(file_name, mmap_mode="r")[middle_slice] for file_name in file_names])
 
 
-def highest_magnitude(slices):
+def highest_magnitude(slices: np.ndarray) -> float:
     return np.linalg.norm(slices, axis=1).max()
 
 
@@ -125,7 +126,7 @@ sources["K"].UpdatePipeline(last_time)
 peak_K = sources["K"].PointData["K"].GetRange(-1)[1]  # A/m
 
 
-def show_boxes(view):
+def show_boxes(view: Any) -> None:
     for name in ("domain_box", "pml_outer_box"):
         display = Show(sources[name], view)
         ColorBy(display, None)
@@ -135,7 +136,7 @@ def show_boxes(view):
         display.LineWidth = 2
 
 
-def look_at_domain(view):
+def look_at_domain(view: Any) -> None:
     paraview_scene.label_axes(view)
     paraview_scene.set_camera(
         view,

@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(case_folder))
 from utils import paraview_scene  # noqa: E402
 
 
-def write_state(folder):
+def write_state(folder: str) -> None:
     view = CreateView("RenderView")
     AssignViewToLayout(view=view, layout=CreateLayout("Layout #1"), hint=0)
     sources, _, last_time = paraview_scene.open_sources(

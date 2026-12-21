@@ -14,6 +14,7 @@ from plot_IMAGE_magnetometer_data import (
 )
 from src import fdtd, solver
 from utils import interpolation, preprocess
+from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
 # Theory: notes-umea/03_physics.tex, "B data", "Implemented approach: synthetic data before t0".
@@ -71,13 +72,13 @@ ground_surface_z_index = domain.ground_grid.domain_start[2] + ground_layer_count
 
 
 def create_ground_conductivity(
-    conductivity_file,
-    grid,
-    projection_center_latitude,
-    projection_center_longitude,
-    projection_scale_factor,
-    earth_radius,
-):
+    conductivity_file: str,
+    grid: Grid,
+    projection_center_latitude: float,
+    projection_center_longitude: float,
+    projection_scale_factor: float,
+    earth_radius: float,
+) -> np.ndarray:
     """Conductivity (S/m) of the ground in the physical domain, as in case_20.
 
     Shape (nodes along x, nodes along y, layers), the bottom layer first.
@@ -111,7 +112,9 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray, air_conductivity: float, grid: Grid
+) -> np.ndarray:
     """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
 
     Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
@@ -131,7 +134,9 @@ def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
-def downsample_in_time(sample_times, values, interval, duration):
+def downsample_in_time(
+    sample_times: np.ndarray, values: np.ndarray, interval: float, duration: float
+) -> tuple[np.ndarray, np.ndarray]:
     """Block means: at the times 0, interval, 2 interval, ... duration the mean of the samples
     within interval / 2 of that time (missing values ignored), shape (new times, ...).
 
@@ -152,12 +157,12 @@ def downsample_in_time(sample_times, values, interval, duration):
 
 
 def read_downsampled_image_data(
-    text_file,
-    window_start,
-    window_duration,
-    downsample_interval,
-    header_line_count,
-):
+    text_file: str,
+    window_start: datetime,
+    window_duration: float,
+    downsample_interval: float,
+    header_line_count: int,
+) -> tuple[np.ndarray, np.ndarray]:
     """Times (s after window_start) and magnetic field (nT, IMAGE components X, Y, Z) of the
     window, downsampled in time. The field has shape (times, stations, 3).
     """
@@ -169,8 +174,11 @@ def read_downsampled_image_data(
 
 
 def convert_to_grid_components(
-    image_field, component_columns, component_signs, tesla_per_nanotesla
-):
+    image_field: np.ndarray,
+    component_columns: tuple[int, ...],
+    component_signs: tuple[int, ...],
+    tesla_per_nanotesla: float,
+) -> np.ndarray:
     """IMAGE X (north), Y (east), Z (down) in nT as B_x, B_y, B_z in T; last axis the components."""
     return (
         tesla_per_nanotesla
@@ -180,14 +188,14 @@ def convert_to_grid_components(
 
 
 def project_stations(
-    latitudes,
-    longitudes,
-    projection_center_latitude,
-    projection_center_longitude,
-    projection_scale_factor,
-    earth_radius,
-    grid,
-):
+    latitudes: np.ndarray,
+    longitudes: np.ndarray,
+    projection_center_latitude: float,
+    projection_center_longitude: float,
+    projection_scale_factor: float,
+    earth_radius: float,
+    grid: Grid,
+) -> np.ndarray:
     """Station positions (m) from the grid node (0, 0), shape (stations, 2).
 
     The projection center is at the middle of the physical domain.
@@ -206,7 +214,9 @@ def project_stations(
     )
 
 
-def choose_stations(station_positions, magnetic_field, grid):
+def choose_stations(
+    station_positions: np.ndarray, magnetic_field: np.ndarray, grid: Grid
+) -> np.ndarray:
     """Mask of the stations inside the physical domain with no missing value in magnetic_field
     (times, stations, 3)."""
     first_position = grid.cell_size * np.array(grid.domain_start[:2])
@@ -220,7 +230,7 @@ def choose_stations(station_positions, magnetic_field, grid):
     return inside & np.isfinite(magnetic_field).all(axis=(0, 2))
 
 
-def read_station_data():
+def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Magnetometer data of the window, downsampled in time, on the stations inside the domain with data.
 
     Returns the codes of these stations, their positions (m) from the grid node (0, 0), shape (stations, 2),
@@ -263,7 +273,7 @@ def read_station_data():
     return station_codes[used], station_positions[used], station_field
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),

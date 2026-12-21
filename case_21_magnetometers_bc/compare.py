@@ -13,21 +13,27 @@ import domain_reference  # noqa: E402
 import main_reconstruction  # noqa: E402
 import main_reference  # noqa: E402
 from utils import interpolation, results  # noqa: E402
+from utils.grid import Grid  # noqa: E402
 
 # Compares the reconstruction with the reference: B at the stations (results/stations.npz) and the difference in
 # the ground, printed as a table. Run it from this folder after reference/ and reconstruction/.
 
 
-def relative_difference(values, reference_values):
+def relative_difference(values: np.ndarray, reference_values: np.ndarray) -> float:
     return np.linalg.norm(values - reference_values) / np.linalg.norm(reference_values)
 
 
-def norms_per_time(values):
+def norms_per_time(values: np.ndarray) -> np.ndarray:
     """Euclidean norm of each entry along the first axis."""
     return np.linalg.norm(values.reshape(len(values), -1), axis=1)
 
 
-def ground_values(fields, ground_surface_z_index, field_name, grid):
+def ground_values(
+    fields: np.ndarray,
+    ground_surface_z_index: int,
+    field_name: str,
+    grid: Grid,
+) -> np.ndarray:
     """The components of fields (times, 3, *grid.shape) that lie in the ground, z <= 0, inside
     the physical domain: shape (times, values).
 

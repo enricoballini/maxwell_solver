@@ -1,5 +1,6 @@
 import glob
 import os
+from collections.abc import Iterable
 from pdb import set_trace as st
 
 import domain
@@ -54,7 +55,10 @@ in_pml = np.ones(extended_shape)
 in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
 
 
-def superpose_green_fields(green_fields, amplitudes):
+def superpose_green_fields(
+    green_fields: Iterable[np.ndarray],
+    amplitudes: np.ndarray,
+) -> np.ndarray:
     """sum_a sum_{j <= i} amplitudes[j, a] w_a(time i - j) at every measurement time i.
 
     green_fields: iterable over the shapes a of arrays (times, 3, *grid_shape);
@@ -73,18 +77,25 @@ def superpose_green_fields(green_fields, amplitudes):
     return superposition
 
 
-def relative_difference(values, reference_values):
+def relative_difference(values: np.ndarray, reference_values: np.ndarray) -> float:
     return np.linalg.norm(values - reference_values) / np.linalg.norm(reference_values)
 
 
-def norms_per_time(values):
+def norms_per_time(values: np.ndarray) -> np.ndarray:
     """Euclidean norm of each entry along the first axis."""
     return np.linalg.norm(values.reshape(len(values), -1), axis=1)
 
 
 def print_checks(
-    station_nodes, data, green_matrix, amplitudes, reference_amplitudes, shape_currents, reference_fields, reconstructed_fields
-):
+    station_nodes: np.ndarray,
+    data: np.ndarray,
+    green_matrix: np.ndarray,
+    amplitudes: np.ndarray,
+    reference_amplitudes: np.ndarray,
+    shape_currents: tuple[np.ndarray, np.ndarray],
+    reference_fields: dict[str, np.ndarray],
+    reconstructed_fields: dict[str, np.ndarray],
+) -> None:
     check_fields = {name: results.load_field_series("results/check", name) for name in "EB"}
     check_data = main.sample_stations(check_fields["B"], station_nodes, surface_index)
     print(f"station cells (i, j): {station_nodes.tolist()}")
@@ -121,14 +132,16 @@ def print_checks(
         print(f"{measurement_time:10.3f}  " + " ".join(f"{difference:8.1e}" for difference in time_differences))
 
 
-def position_km(index_x, index_y, index_z):
+def position_km(index_x: float, index_y: float, index_z: float) -> np.ndarray:
     return (
         np.array([index_x - pml_size, index_y - pml_size, index_z - surface_index])
         * cell_km
     )
 
 
-def graticule_lines(domain_size_km):
+def graticule_lines(
+    domain_size_km: np.ndarray,
+) -> tuple[list[np.ndarray], list[float], list[float]]:
     """Parallels and meridians (km, z = 0 at the ground) inside the physical domain, for the northern and eastern hemispheres.
 
     The projection is the one of the ground conductivity; the position (0, 0) is the first node of the physical domain.
@@ -154,7 +167,7 @@ def graticule_lines(domain_size_km):
     return polylines, degrees, latitude_flags
 
 
-def grid_planes(is_dual):
+def grid_planes(is_dual: bool) -> tuple[list[np.ndarray], dict[str, list[float]]]:
     shift = 0.5 if is_dual else 0
     node_count = [n if is_dual else n + 1 for n in extended_shape]
     last_physical_node = [pml_size + n - 1 if is_dual else pml_size + n for n in domain_shape]
@@ -178,7 +191,14 @@ def grid_planes(is_dual):
     return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
 
 
-def write_field_series(name, array_name, fields, scale, node_offset, times):
+def write_field_series(
+    name: str,
+    array_name: str,
+    fields: np.ndarray,
+    scale: float,
+    node_offset: float,
+    times: np.ndarray,
+) -> None:
     """Time series name.pvd of fields (times, 3, *grid_shape), multiplied by scale, on the nodes shifted by node_offset cells."""
     time_steps = []
     for time_index, (time, field) in enumerate(zip(times, fields)):
@@ -194,7 +214,12 @@ def write_field_series(name, array_name, fields, scale, node_offset, times):
     vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
 
 
-def write_current_series(name, amplitudes, shape_currents, times):
+def write_current_series(
+    name: str,
+    amplitudes: np.ndarray,
+    shape_currents: tuple[np.ndarray, np.ndarray],
+    times: np.ndarray,
+) -> None:
     """Time series name.pvd of the sheet current sum_a amplitudes[time, a] r_a as a surface current density (A/m) on the primal nodes of the plane z0."""
     time_steps = []
     for time_index, (time, shape_amplitudes) in enumerate(zip(times, amplitudes)):

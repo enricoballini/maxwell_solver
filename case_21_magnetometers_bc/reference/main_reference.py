@@ -1,27 +1,28 @@
-# ruff: noqa: I001
+"""Synthetic magnetometers: reference run.
+
+A current sheet above the ground gives the data at the stations.
+reconstruction/main_reconstruction.py then simulates the ground alone.
+"""
+
 import json
 import os
 from pdb import set_trace as st
 
-import domain_reference  # puts the folder of src and utils on the path
+import domain_reference
 import numpy as np
 from scipy.interpolate import BSpline
 from src import fdtd, solver
 from utils import preprocess
+from utils.grid import Grid
 
 # problem setup and data: ---------------------------------------------------
-# The method of case_22 with synthetic magnetometers. This file sets up the problem and runs the reference: a
-# current sheet above the ground gives the data at the stations. reconstruction/main_reconstruction.py then simulates the ground
-# alone, with the data on its top face, and compares it with this run. Reference current, stations and
-# measurement times are those of case_20.
-
 speed_of_light = 299792458  # m/s
 vacuum_permeability = 4 * np.pi * 1e-7  # H/m
 vacuum_permittivity = 1 / speed_of_light**2 / vacuum_permeability  # F/m
 relative_permittivity = (1, 1, 1)
 
 time_step = 0.99 * domain_reference.cell_size / (np.sqrt(3) * speed_of_light)  # s
-step_count = 150_000  # half of the time window of case_3
+step_count = 150_000
 
 # boundary conditions: PML on every face of the reference run
 alpha_max = 1e-8
@@ -34,10 +35,10 @@ pml_sigma_max_factor = 0.8
 sheet_height = 100_000  # m above the ground, z0
 spline_count_x = 3  # cubic B-splines, zero on the outer faces of the grid
 spline_count_y = 3
-reference_current = 100e3  # A, stream function amplitude of every reference spline
+reference_current = 100e3  # A
 
 # stations: random cells of the ground, the magnetometer at the centre of the cell
-station_count = 5  # n_stations
+station_count = 30  # n_stations
 station_seed = 0
 
 # measurement times: equally spaced, the last one at the end of the time window
@@ -52,7 +53,9 @@ shape_count = spline_count_x * spline_count_y
 steps_between_output_saves = measurement_interval
 
 # ground
-ground_layer_count = 6  # 10 km layers of the ground model
+ground_layer_count = (
+    6  # 10 km layers of the ground model, 60 km in total. Then, the pml is applied
+)
 conductivity_file = "data/conduct.json"
 air_conductivity = 0.0  # S/m
 earth_radius = 6_371_008.8  # m
@@ -69,16 +72,19 @@ current_sheet_z_index = ground_surface_z_index + round(
 
 
 def create_ground_conductivity(
-    conductivity_file,
-    grid,
-    projection_center_latitude,
-    projection_center_longitude,
-    projection_scale_factor,
-    earth_radius,
-):
-    """Conductivity (S/m) of the ground in the physical domain, as in case_20.
+    conductivity_file: str,
+    grid: Grid,
+    projection_center_latitude: float,
+    projection_center_longitude: float,
+    projection_scale_factor: float,
+    earth_radius: float,
+) -> np.ndarray:
+    """Return the conductivity (S/m) of the ground in the physical domain.
 
-    Shape (nodes along x, nodes along y, layers), the bottom layer first.
+    Shape (grid.domain_shape[0], grid.domain_shape[1], ground layer
+    count). The value at index (i, j, l) is the conductivity of the
+    10 km layer l below the grid node (i, j). Layer l = 0 is the deepest
+    layer (50-60 km), the last layer is the top one (0-10 km).
     """
     # Electrical conductivity models, provided by LTU - Luleå University of Technology - SE, https://creativecommons.org/licenses/by-nc/4.0/.
     # Accessed on 30-11-2026 through the EPOS ICS-C portal (https://www.ics-c.epos-eu.org/), search "Electrical conductivity models".
@@ -109,16 +115,23 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
-    """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray,
+    air_conductivity: float,
+    grid: Grid,
+) -> np.ndarray:
+    """Return the conductivity (S/m) of the x, y and z edges on the grid.
 
-    Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
-    layer and the air. The boundary layers repeat the values on the boundary of the physical
-    domain, orthogonal to the boundary.
+    Shape (3, *grid.shape). The x and y edges on the surface plane get
+    the mean of the top layer and the air. The boundary layers repeat
+    the values on the boundary of the physical domain, orthogonal to the
+    boundary.
     """
     ground_layer_count = ground_conductivity.shape[2]
+
     air_layer_count = grid.domain_shape[2] - ground_layer_count
     air_layers = np.full((*grid.domain_shape[:2], air_layer_count), air_conductivity)
+
     domain_layers = np.concatenate([ground_conductivity, air_layers], axis=2)
     domain_conductivity = np.stack([domain_layers] * 3)
     x_edges, y_edges = domain_conductivity[:2]
@@ -129,23 +142,39 @@ def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
-def cubic_b_spline(spline_index, spline_count, length, positions):
-    """B-spline number spline_index (from 0) of spline_count on [0, length].
+def cubic_b_spline(
+    spline_index: int,
+    spline_count: int,
+    length: float,
+    positions: np.ndarray,
+) -> np.ndarray:
+    """Return the values at positions of one cubic B-spline.
 
-    Uniform knots; every spline, and its two derivatives, vanishes at 0 and length.
+    The spline is number spline_index (from 0) of spline_count on
+    [0, length], zero outside its support. The knots are uniform; every
+    spline, and its two derivatives, vanishes at 0 and length.
     """
     knot_spacing = length / (spline_count + 3)
     knots = knot_spacing * np.arange(spline_index, spline_index + 5)
     return np.nan_to_num(BSpline.basis_element(knots, extrapolate=False)(positions))
 
 
-def create_shape_currents(spline_count_x, spline_count_y, grid):
-    """Current densities r_a of the shapes on the Ex and Ey edges of the sheet.
+def create_shape_currents(
+    spline_count_x: int,
+    spline_count_y: int,
+    grid: Grid,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the current densities r_a of the shapes on the sheet.
 
-    r_a = curl(psi_a e_z) / cell_size with psi_a = B_i(x) B_j(y) and a = i
-    spline_count_y + j, per unit stream function amplitude (A/m^2 per A). psi_a is taken
-    at the centres of the z faces, so the discrete divergence of r_a is zero.
-    Returns two arrays of shape (shape count, nodes along x, nodes along y).
+    The shape a = i * spline_count_y + j has the stream function
+    psi_a = B_i(x) B_j(y), with B_i the i-th spline along x and B_j the
+    j-th along y. Its current density is r_a = curl(psi_a e_z) /
+    cell_size, in A/m^2 per A of stream function amplitude. psi_a is
+    taken at the centres of the z faces, so the discrete divergence of
+    r_a is zero.
+
+    The result is r_a on the Ex edges and r_a on the Ey edges, two
+    arrays of shape (shape count, nodes along x, nodes along y).
     """
     splines_x, splines_y = (
         np.array(
@@ -172,9 +201,14 @@ def create_shape_currents(spline_count_x, spline_count_y, grid):
     return current_x, current_y
 
 
-def create_polynomial_pulse(times, duration):
-    """16 s^2 (1 - s)^2 with s = times / duration: grows from 0 to 1 at the middle of
-    the duration and decreases back to 0 at its end.
+def create_polynomial_pulse(
+    times: float | np.ndarray,
+    duration: float,
+) -> float | np.ndarray:
+    """Return the pulse 16 s^2 (1 - s)^2 with s = times / duration.
+
+    It rises from 0 to 1 at the middle of the duration and returns to 0
+    at its end.
     """
     scaled_times = times / duration
     return 16 * scaled_times**2 * (1 - scaled_times) ** 2
@@ -186,8 +220,8 @@ shape_currents = create_shape_currents(
 )
 
 
-def compute_reference_amplitudes(time):
-    """Stream function amplitudes (A) of the reference current, one per shape."""
+def compute_reference_amplitudes(time: float) -> np.ndarray:
+    """Return one stream function amplitude (A) per shape at time (s)."""
     return (
         reference_current
         * create_polynomial_pulse(time, duration)
@@ -195,10 +229,12 @@ def compute_reference_amplitudes(time):
     )
 
 
-def source_current(position, time):
-    """J (A/m^2) at position (x, y, z) and time: sum_a amplitudes[a] r_a on the plane of the sheet.
+def source_current(position: np.ndarray, time: float) -> np.ndarray:
+    """Return the current density J (A/m^2) of the sheet at time (s).
 
-    shape_currents = (r_a on the Ex edges, r_a on the Ey edges), constant over each cell.
+    position has shape (3, ...), the coordinates (x, y, z) in m. The
+    result has shape (3, ...). J is zero away from the sheet and its
+    z component is zero.
     """
     x, y, z = position
     cell_size = domain_reference.cell_size
@@ -213,9 +249,16 @@ def source_current(position, time):
     return current_density
 
 
-def choose_station_nodes(station_count, station_seed, grid):
-    """Grid indices (i, j) of station_count different random cells of the physical
-    domain, shape (station_count, 2).
+def choose_station_nodes(
+    station_count: int,
+    station_seed: int,
+    grid: Grid,
+) -> np.ndarray:
+    """Return the grid indices (i, j) of the station cells.
+
+    station_count different cells of the physical domain are drawn with
+    the seed station_seed, so the choice is reproducible. The result has
+    shape (station_count, 2).
     """
     cell_numbers = np.random.default_rng(station_seed).choice(
         grid.domain_shape[0] * grid.domain_shape[1], station_count, replace=False
@@ -225,7 +268,7 @@ def choose_station_nodes(station_count, station_seed, grid):
     ) + np.array(grid.domain_start[:2])
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (

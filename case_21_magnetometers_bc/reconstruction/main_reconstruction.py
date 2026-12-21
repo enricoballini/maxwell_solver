@@ -7,6 +7,7 @@ import domain_reconstruction  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, solver
 from utils import interpolation, preprocess, results
+from utils.grid import Grid
 
 # The ground alone with the data of the reference run (reference/main_reference.py) on its top face (PMC), PML
 # on the other five faces, no source. compare.py then compares it with the reference.
@@ -62,13 +63,13 @@ steps_between_output_saves = measurement_interval
 
 
 def create_ground_conductivity(
-    conductivity_file,
-    grid,
-    projection_center_latitude,
-    projection_center_longitude,
-    projection_scale_factor,
-    earth_radius,
-):
+    conductivity_file: str,
+    grid: Grid,
+    projection_center_latitude: float,
+    projection_center_longitude: float,
+    projection_scale_factor: float,
+    earth_radius: float,
+) -> np.ndarray:
     """Conductivity (S/m) of the ground in the physical domain, as in case_20.
 
     Shape (nodes along x, nodes along y, layers), the bottom layer first.
@@ -102,7 +103,11 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray,
+    air_conductivity: float,
+    grid: Grid,
+) -> np.ndarray:
     """Conductivity (S/m) of the x, y and z edges on the whole grid, as in case_20.
 
     Shape (3, *grid.shape). The x and y edges on the surface plane get the mean of the top
@@ -122,7 +127,11 @@ def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
-def choose_station_nodes(station_count, station_seed, grid):
+def choose_station_nodes(
+    station_count: int,
+    station_seed: int,
+    grid: Grid,
+) -> np.ndarray:
     """Grid indices (i, j) of station_count different random cells of the physical
     domain, shape (station_count, 2).
     """
@@ -134,7 +143,7 @@ def choose_station_nodes(station_count, station_seed, grid):
     ) + np.array(grid.domain_start[:2])
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (

@@ -7,6 +7,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from src import fdtd, solver
 from utils import preprocess
+from utils.grid import Grid
 
 from pdb import set_trace as st
 
@@ -53,7 +54,9 @@ projection_scale_factor = 1  # length factor at the center
 steps_between_output_saves = 10_000  # steps
 
 
-def nearest_data_point_indices(data_points, cell_size, node_shape):
+def nearest_data_point_indices(
+    data_points: np.ndarray, cell_size: float, node_shape: tuple[int, int]
+) -> np.ndarray:
     """Copied from J. Vaverka's script, k-d tree instead of its loop:
     /home/space2/Vaverka/Heritage/Complet_notes_and_codes/codes/gprMax/Conductivity/conductivity_10km_Final.m
     """
@@ -62,13 +65,13 @@ def nearest_data_point_indices(data_points, cell_size, node_shape):
 
 
 def create_ground_conductivity(
-    conductivity_file,
-    grid,
-    projection_center_latitude,
-    projection_center_longitude,
-    projection_scale_factor,
-    earth_radius,
-):
+    conductivity_file: str,
+    grid: Grid,
+    projection_center_latitude: float,
+    projection_center_longitude: float,
+    projection_scale_factor: float,
+    earth_radius: float,
+) -> np.ndarray:
     """Conductivity (S/m) of the ground in the physical domain.
 
     Shape (nodes along x, nodes along y, layers), the bottom layer first.
@@ -102,7 +105,9 @@ def create_ground_conductivity(
     return np.moveaxis(layer_conductance[:, nearest_data_point] / grid.cell_size, 0, -1)
 
 
-def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray, air_conductivity: float, grid: Grid
+) -> np.ndarray:
     """Conductivity (S/m) of the x, y and z edges on the whole grid.
 
     Shape (3, *grid.shape). Air above the ground; the x and y edges on the surface plane
@@ -127,7 +132,7 @@ def create_full_grid_conductivity(ground_conductivity, air_conductivity, grid):
 
 
 # source current
-def line_current(time):
+def line_current(time: float | np.ndarray) -> float | np.ndarray:
     """Gaussian line current (A) at time."""
     current_peak = 100e3  # A
     current_peak_time = 5  # s
@@ -139,7 +144,7 @@ def line_current(time):
     )
 
 
-def source_current(position, time):
+def source_current(position: np.ndarray, time: float) -> np.ndarray:
     """J (A/m^2) at position (x, y, z) and time: the line current along x on the nodes current_indices."""
     x, y, z = position
     cell_size = domain.cell_size
@@ -156,7 +161,7 @@ def source_current(position, time):
     return current_density
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),

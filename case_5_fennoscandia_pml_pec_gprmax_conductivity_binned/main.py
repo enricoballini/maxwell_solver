@@ -53,7 +53,7 @@ soil_materials_file = "data/cond_250x280_materials.txt"
 steps_between_output_saves = 10_000  # steps
 
 
-def create_ground_conductivity():
+def create_ground_conductivity() -> np.ndarray:
     """Conductivity (S/m) of the ground nodes: (nodes along x, along y, ground layers)."""
     with h5py.File(soil_labels_file) as soil_file:
         assert (soil_file.attrs["dx_dy_dz"] == cell_size).all()
@@ -63,7 +63,9 @@ def create_ground_conductivity():
     return conductivity_by_label[soil_labels]
 
 
-def create_full_grid_conductivity(ground_conductivity):
+def create_full_grid_conductivity(
+    ground_conductivity: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
     """sigma_horizontal (x and y edges), sigma_vertical (z edges) in S/m on the whole grid.
 
     Zero above the ground; the horizontal edges on the surface plane get half of the top layer.
@@ -77,7 +79,7 @@ def create_full_grid_conductivity(ground_conductivity):
 
 
 # source current
-def line_current(time):
+def line_current(time: float | np.ndarray) -> float | np.ndarray:
     """Gaussian line current (A) at time."""
     current_peak = 100e3  # A
     current_peak_time = 5  # s
@@ -89,7 +91,7 @@ def line_current(time):
     )
 
 
-def source_current(position, time):
+def source_current(position: np.ndarray, time: float) -> np.ndarray:
     """J (A/m^2) at position (x, y, z) and time: the line current along x on the nodes current_indices."""
     x, y, z = position
     first_i, last_i, line_j, _, line_k, _ = current_indices
@@ -105,7 +107,9 @@ def source_current(position, time):
     return current_density
 
 
-def write_geometry_files(sigma_horizontal, sigma_vertical):
+def write_geometry_files(
+    sigma_horizontal: np.ndarray, sigma_vertical: np.ndarray
+) -> None:
     """gprMax material database and geometry file: one material per conductivity value,
     assigned edge by edge (ID arrays), so gprMax does not average it."""
     conductivity_values, material_of_edge = np.unique(
@@ -162,7 +166,7 @@ def write_geometry_files(sigma_horizontal, sigma_vertical):
         )
 
 
-def create_scene():
+def create_scene() -> gprMax.Scene:
     # two more steps than step_count: save_output needs H half a step after the last output
     iteration_count = step_count + 2
     source_times = (np.arange(iteration_count) + 0.5) * time_step  # s, t_{n+1/2}
@@ -230,12 +234,12 @@ def create_scene():
     return scene
 
 
-def read_field(updates, field_names):
+def read_field(updates: CUDAUpdates, field_names: list[str]) -> np.ndarray:
     """The three components field_names from the GPU, shape (3, *grid_shape)."""
     return np.array([getattr(updates.grid, f"{name}_dev").get() for name in field_names])
 
 
-def save_output(updates, iteration):
+def save_output(updates: CUDAUpdates, iteration: int) -> None:
     """Saves E and B at t_m, m = the multiples of steps_between_output_saves, as the other cases.
 
     At the start of the gprMax iteration m the fields are E^m and H^{m-1/2}; H^{m+1/2} comes at the

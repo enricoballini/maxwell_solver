@@ -18,7 +18,7 @@ pml_layer_count = 10  # node layers on every side
 pml_width = (pml_layer_count - 1) * cell_size  # m
 
 
-def node_index(position):
+def node_index(position: float) -> int:
     return round(position / cell_size)
 
 

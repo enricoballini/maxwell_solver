@@ -40,14 +40,23 @@ vector_fields = {
 }
 
 
-def position_km(index_x, index_y, index_z):
+def position_km(
+    index_x: float | np.ndarray,
+    index_y: float | np.ndarray,
+    index_z: float | np.ndarray,
+) -> np.ndarray:
     return (
         np.array([index_x - pml_size, index_y - pml_size, index_z - surface_index])
         * cell_km
     )
 
 
-def write_image_data(path, shape, origin, point_arrays):
+def write_image_data(
+    path: str,
+    shape: tuple[int, ...],
+    origin: np.ndarray,
+    point_arrays: dict[str, np.ndarray],
+) -> None:
     extent = " ".join(f"0 {n - 1}" for n in shape)
     offsets = np.cumsum([0] + [8 + array.size * 4 for array in point_arrays.values()])
     data_arrays = "".join(
@@ -70,18 +79,23 @@ def write_image_data(path, shape, origin, point_arrays):
         file.write(b"\n</AppendedData>\n</VTKFile>\n")
 
 
-def write_polylines(path, polylines, point_arrays=None, cell_arrays=None):
+def write_polylines(
+    path: str,
+    polylines: list[np.ndarray],
+    point_arrays: dict[str, np.ndarray] | None = None,
+    cell_arrays: dict[str, list[float]] | None = None,
+) -> None:
     point_arrays, cell_arrays = point_arrays or {}, cell_arrays or {}
     points = np.concatenate(polylines)
     ends = np.cumsum([len(polyline) for polyline in polylines])
 
-    def data_arrays(arrays):
+    def data_arrays(arrays: dict[str, np.ndarray] | dict[str, list[float]]) -> str:
         return "".join(
             f'<DataArray type="Float32" Name="{name}" format="ascii">{" ".join(map(str, array))}</DataArray>'
             for name, array in arrays.items()
         )
 
-    def active_scalars(arrays):
+    def active_scalars(arrays: dict[str, np.ndarray] | dict[str, list[float]]) -> str:
         return f' Scalars="{next(iter(arrays))}"' if arrays else ""
 
     with open(path, "w") as file:
@@ -100,12 +114,14 @@ def write_polylines(path, polylines, point_arrays=None, cell_arrays=None):
         )
 
 
-def box_edges(low_corner, high_corner):
+def box_edges(low_corner: np.ndarray, high_corner: np.ndarray) -> list[np.ndarray]:
     corners = np.array([(x, y, z) for x in (low_corner[0], high_corner[0]) for y in (low_corner[1], high_corner[1]) for z in (low_corner[2], high_corner[2])])
     return [corners[[a, b]] for a in range(8) for b in range(a + 1, 8) if (a ^ b) in (1, 2, 4)]
 
 
-def graticule_lines(domain_size_km):
+def graticule_lines(
+    domain_size_km: np.ndarray,
+) -> tuple[list[np.ndarray], list[float], list[float]]:
     """Parallels and meridians (km, z = 0 at the ground) inside the physical domain, for the northern and eastern hemispheres.
 
     The projection is the one of the ground conductivity; the position (0, 0) is the first node of the physical domain.
@@ -131,7 +147,7 @@ def graticule_lines(domain_size_km):
     return polylines, degrees, latitude_flags
 
 
-def grid_planes(is_dual):
+def grid_planes(is_dual: bool) -> tuple[list[np.ndarray], dict[str, list[float]]]:
     shift = 0.5 if is_dual else 0
     node_count = [n if is_dual else n + 1 for n in extended_shape]
     last_physical_node = [pml_size + n - 1 if is_dual else pml_size + n for n in domain_shape]

@@ -1,5 +1,6 @@
 import os
 import shutil
+from collections.abc import Iterable, Iterator, Sequence
 from pdb import set_trace as st
 
 import domain
@@ -18,7 +19,12 @@ magnetic_offsets = 0.5 - electric_offsets
 quadrature_points_reference_solution = 32
 
 
-def reference_solution(x, y, z, time):
+def reference_solution(
+    x: float | np.ndarray,
+    y: float | np.ndarray,
+    z: float | np.ndarray,
+    time: float,
+) -> tuple[np.ndarray, np.ndarray]:
     """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
     height = np.broadcast_to(z - main.sheet_z, np.broadcast(x, y, z).shape)
     permittivity = main.relative_permittivity[0] * main.vacuum_permittivity
@@ -76,7 +82,7 @@ def reference_solution(x, y, z, time):
     return electric, magnetic
 
 
-def error_nodes(space_refinement):
+def error_nodes(space_refinement: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The domain: one x node in the middle, all y and z nodes."""
     return (
         np.array(
@@ -101,7 +107,11 @@ def error_nodes(space_refinement):
     )
 
 
-def node_positions(cell_size, node_indices, offset):
+def node_positions(
+    cell_size: float,
+    node_indices: Sequence[np.ndarray],
+    offset: np.ndarray,
+) -> tuple[np.ndarray, ...]:
     return np.meshgrid(
         *[
             cell_size * (indices + shift)
@@ -111,7 +121,7 @@ def node_positions(cell_size, node_indices, offset):
     )
 
 
-def exact_samples(space_refinement):
+def exact_samples(space_refinement: int) -> Iterator[np.ndarray]:
     refined_cell_size = domain.cell_size / space_refinement
     error_node_indices = error_nodes(space_refinement)
     for sample in range(1, main.step_count + 1):
@@ -129,7 +139,10 @@ def exact_samples(space_refinement):
         )
 
 
-def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
+def relative_errors(
+    samples_in_time: Iterable[np.ndarray],
+    references_in_time: Iterable[np.ndarray],
+) -> np.ndarray:  # e_E, e_B
     difference_maximum, reference_maximum = np.zeros(2), np.zeros(2)
     for samples, reference in zip(samples_in_time, references_in_time, strict=True):
         difference_maximum = np.maximum(
@@ -142,7 +155,7 @@ def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
     return difference_maximum / reference_maximum
 
 
-def load_samples(space_refinement, time_refinement):
+def load_samples(space_refinement: int, time_refinement: int) -> np.ndarray:
     """E and B on the error nodes at every saved time, shape (sample, E or B, component, y, z)."""
     folder = main.results_folder(space_refinement, time_refinement)
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
@@ -159,7 +172,7 @@ def load_samples(space_refinement, time_refinement):
     )
 
 
-def convergence_study():
+def convergence_study() -> None:
     space_refinements = np.array(main.space_refinements)
     time_refinements = np.array(main.time_refinements)
     space_errors = np.array(
@@ -249,12 +262,19 @@ def convergence_study():
 # Coordinates in km: x, y = 0 on the low faces of the domain, z = 0 on the sheet.
 
 
-def position_km(node_indices, space_refinement):
+def position_km(
+    node_indices: np.ndarray | Sequence[float],
+    space_refinement: int,
+) -> np.ndarray:
     origin = [domain.pml_width, domain.pml_width, main.sheet_z]
     return (np.asarray(node_indices) * domain.cell_size / space_refinement - origin) / 1e3
 
 
-def pml_nodes(shape, is_dual, space_refinement):
+def pml_nodes(
+    shape: tuple[int, ...],
+    is_dual: bool,
+    space_refinement: int,
+) -> np.ndarray:
     in_pml = np.ones(shape)
     in_pml[
         tuple(
@@ -268,7 +288,12 @@ def pml_nodes(shape, is_dual, space_refinement):
     return in_pml
 
 
-def write_image_data(path, origin, point_arrays, space_refinement):
+def write_image_data(
+    path: str,
+    origin: np.ndarray,
+    point_arrays: dict[str, np.ndarray],
+    space_refinement: int,
+) -> None:
     shape = next(iter(point_arrays.values())).shape[:3]
     extent = " ".join(f"0 {n - 1}" for n in shape)
     offsets = np.cumsum([0] + [8 + array.size * 4 for array in point_arrays.values()])
@@ -296,7 +321,11 @@ def write_image_data(path, origin, point_arrays, space_refinement):
         file.write(b"\n</AppendedData>\n</VTKFile>\n")
 
 
-def write_polylines(path, polylines, cell_arrays):
+def write_polylines(
+    path: str,
+    polylines: list[np.ndarray],
+    cell_arrays: dict[str, list[float]],
+) -> None:
     points = np.concatenate(polylines)
     ends = np.cumsum([len(polyline) for polyline in polylines])
     data_arrays = "".join(
@@ -318,7 +347,7 @@ def write_polylines(path, polylines, cell_arrays):
         )
 
 
-def box_edges(low_corner, high_corner):
+def box_edges(low_corner: np.ndarray, high_corner: np.ndarray) -> list[np.ndarray]:
     corners = np.array(
         [
             (x, y, z)
@@ -335,7 +364,10 @@ def box_edges(low_corner, high_corner):
     ]
 
 
-def grid_planes(is_dual, space_refinement):
+def grid_planes(
+    is_dual: bool,
+    space_refinement: int,
+) -> tuple[list[np.ndarray], dict[str, list[float]]]:
     shift = 0.5 if is_dual else 0
     grid_shape = domain.grid_shape(space_refinement)
     node_count = [n - 1 if is_dual else n for n in grid_shape]
@@ -370,7 +402,7 @@ def grid_planes(is_dual, space_refinement):
     return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
 
 
-def write_paraview_files(space_refinement):
+def write_paraview_files(space_refinement: int) -> None:
     folder = f"results/paraview/space{space_refinement}"
     cell_size = domain.cell_size / space_refinement
     grid_shape = domain.grid_shape(space_refinement)

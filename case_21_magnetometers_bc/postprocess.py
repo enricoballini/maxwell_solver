@@ -66,7 +66,7 @@ in_pml = np.ones(extended_shape)
 in_pml[domain_reference.reference_grid.domain_nodes] = 0
 
 
-def position_km(index_x, index_y, index_z):
+def position_km(index_x: float, index_y: float, index_z: float) -> np.ndarray:
     return (
         np.array(
             [
@@ -79,7 +79,9 @@ def position_km(index_x, index_y, index_z):
     )
 
 
-def graticule_lines(domain_size_km):
+def graticule_lines(
+    domain_size_km: np.ndarray,
+) -> tuple[list[np.ndarray], list[float], list[float]]:
     """Parallels and meridians (km, z = 0 at the ground) inside the physical domain, for the northern and eastern hemispheres.
 
     The projection is the one of the ground conductivity; the position (0, 0) is the first node of the physical domain.
@@ -121,7 +123,7 @@ def graticule_lines(domain_size_km):
     return polylines, degrees, latitude_flags
 
 
-def grid_planes(is_dual):
+def grid_planes(is_dual: bool) -> tuple[list[np.ndarray], dict[str, list[float]]]:
     shift = 0.5 if is_dual else 0
     node_count = [n if is_dual else n + 1 for n in extended_shape]
     last_physical_node = [
@@ -158,7 +160,14 @@ def grid_planes(is_dual):
     return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
 
 
-def write_field_series(name, array_name, fields, scale, node_offset, times):
+def write_field_series(
+    name: str,
+    array_name: str,
+    fields: np.ndarray,
+    scale: float,
+    node_offset: float,
+    times: np.ndarray,
+) -> None:
     """Time series name.pvd of fields (times, 3, *grid_shape), multiplied by scale, on the nodes shifted by node_offset cells.
 
     The grid is the first nodes of the extended grid along every axis, as many as fields has.
@@ -179,7 +188,12 @@ def write_field_series(name, array_name, fields, scale, node_offset, times):
     vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
 
 
-def write_current_series(name, amplitudes, shape_currents, times):
+def write_current_series(
+    name: str,
+    amplitudes: np.ndarray,
+    shape_currents: tuple[np.ndarray, np.ndarray],
+    times: np.ndarray,
+) -> None:
     """Time series name.pvd of the sheet current sum_a amplitudes[time, a] r_a as a surface current density (A/m) on the primal nodes of the plane z0."""
     time_steps = []
     for time_index, (time, shape_amplitudes) in enumerate(zip(times, amplitudes)):
@@ -204,7 +218,11 @@ def write_current_series(name, amplitudes, shape_currents, times):
     vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
 
 
-def write_boundary_series(name, tangential_fields, times):
+def write_boundary_series(
+    name: str,
+    tangential_fields: list[tuple[np.ndarray, np.ndarray]],
+    times: np.ndarray,
+) -> None:
     """Time series name.pvd of B_x, B_y = tangential_fields[time] = (B_x, B_y) (T, faces of the plane k_g + 1/2) in nT at the cell centres of the plane."""
     time_steps = []
     for time_index, (time, (field_x, field_y)) in enumerate(

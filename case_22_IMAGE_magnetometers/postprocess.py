@@ -14,7 +14,9 @@ nanotesla = 1 / main.tesla_per_nanotesla
 seconds_per_minute = 60
 
 
-def compute_data_at_samples(station_field, sample_times):
+def compute_data_at_samples(
+    station_field: np.ndarray, sample_times: np.ndarray
+) -> np.ndarray:
     """The data B (nT) at the sample times: piecewise linear in time and the ramp before t_0, as
     the boundary data of the simulation, shape (samples, stations, 3)."""
     return nanotesla * np.array(
@@ -27,7 +29,9 @@ def compute_data_at_samples(station_field, sample_times):
     )
 
 
-def sample_simulated_field(station_positions, sample_steps):
+def sample_simulated_field(
+    station_positions: np.ndarray, sample_steps: np.ndarray
+) -> np.ndarray:
     """The simulated B (nT) at the stations at the saved steps, shape (samples, stations, 3)."""
     return nanotesla * np.array(
         [

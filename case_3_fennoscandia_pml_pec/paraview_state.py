@@ -1,6 +1,7 @@
 import os
 import sys
 from pdb import set_trace as st
+from typing import Any
 
 import numpy as np
 from paraview import servermanager
@@ -48,7 +49,7 @@ graticule_height_above_fields = 10  # km, above the E slice (z = 0) and the B sl
 graticule_label_size = 60  # km
 
 
-def show_graticule(target_view, height):
+def show_graticule(target_view: Any, height: float) -> None:
     """Parallels and meridians with their labels in target_view, lifted by height (km) from the ground."""
     for source in (sources["graticule"], graticule_labels):
         display = Show(source, target_view)

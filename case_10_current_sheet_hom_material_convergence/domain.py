@@ -19,18 +19,18 @@ pml_layer_count = 10  # node layers on every side, at every refinement
 pml_width = (pml_layer_count - 1) * cell_size  # m, at refinement 1
 
 
-def node_index(position, space_refinement):
+def node_index(position: float, space_refinement: int) -> int:
     return round(position * space_refinement / cell_size)
 
 
-def grid_shape(space_refinement):
+def grid_shape(space_refinement: int) -> tuple[int, int, int]:
     return tuple(
         node_index(domain_length + 2 * pml_width, space_refinement) + 1
         for domain_length in (domain_x_length, domain_y_length, domain_z_length)
     )
 
 
-def create_grid(space_refinement):
+def create_grid(space_refinement: int) -> Grid:
     refined_cell_size = cell_size / space_refinement
     return Grid(
         cell_size=refined_cell_size,

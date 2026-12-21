@@ -45,11 +45,11 @@ peak_potential_gradient = 1e4  # V/m
 
 
 # source current
-def sheet_current(time):
+def sheet_current(time: float) -> float:
     return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
 
 
-def source_current_run_1(position, time):
+def source_current_run_1(position: np.ndarray, time: float) -> np.ndarray:
     """J (A/m^2) at position (x, y, z) and time: the sheet as its mean over a dual face of height cell_size."""
     x, y, z = position
     cell_size = domain.cell_size
@@ -60,7 +60,9 @@ def source_current_run_1(position, time):
     return current_density
 
 
-def potential(x, y, z):
+def potential(
+    x: float | np.ndarray, y: float | np.ndarray, z: float | np.ndarray
+) -> np.ndarray:
     """phi (V): a cos^2 bump of radius bump_radius, zero outside it, max |grad phi| = peak_potential_gradient."""
     distance = np.sqrt(
         (x - bump_center[0]) ** 2
@@ -75,7 +77,7 @@ def potential(x, y, z):
     )
 
 
-def discrete_gradient_of_potential(position):
+def discrete_gradient_of_potential(position: np.ndarray) -> np.ndarray:
     """grad_h phi (V/m) at position (x, y, z): difference of phi half a cell after and before, along each axis."""
     x, y, z = position
     cell_size = domain.cell_size
@@ -89,7 +91,7 @@ def discrete_gradient_of_potential(position):
     ) / cell_size
 
 
-def source_current_run_2(position, time):
+def source_current_run_2(position: np.ndarray, time: float) -> np.ndarray:
     """J (A/m^2) of run 1, plus in the first time step the current that adds grad_h phi to E^1."""
     current_density = source_current_run_1(position, time)
     if time < time_step:
@@ -106,7 +108,7 @@ def source_current_run_2(position, time):
 steps_between_output_saves = 1
 
 
-def check_inputs():
+def check_inputs() -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),

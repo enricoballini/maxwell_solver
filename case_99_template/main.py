@@ -5,6 +5,7 @@ import domain  # puts the folder of src and utils on the path
 import numpy as np
 from src import fdtd, solver
 from utils import preprocess
+from utils.grid import Grid
 
 # physical parameters
 speed_of_light = 1.0
@@ -25,14 +26,14 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 
-def create_full_grid_conductivity(grid):
+def create_full_grid_conductivity(grid: Grid) -> np.ndarray:
     """Conductivity (S/m) of the x, y and z edges on the whole grid, shape (3, *grid.shape)."""
     uniform_conductivity = 0.0
     return np.full((3, *grid.shape), uniform_conductivity)
 
 
 # source current
-def source_current(position, time):
+def source_current(position: np.ndarray, time: float) -> np.ndarray:
     """J (A/m^2) at position (x, y, z) and time: a Gaussian pulse along x through the domain center."""
     current_peak = 1.0
     current_peak_time = 0.5

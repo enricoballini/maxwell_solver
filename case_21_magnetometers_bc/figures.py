@@ -6,6 +6,7 @@ from pdb import set_trace as st
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import BoundaryNorm
+from matplotlib.figure import SubFigure
 
 
 case_folder = os.path.dirname(os.path.abspath(__file__))
@@ -67,7 +68,12 @@ unit_factors = {"E": volts_per_kilometer_per_volt_per_meter, "B": nanotesla_per_
 units = {"E": "V/km", "B": "nT"}
 
 
-def component_nearest_to_surface(run, name, component_index, time_index):
+def component_nearest_to_surface(
+    run: dict[str, np.ndarray],
+    name: str,
+    component_index: int,
+    time_index: int,
+) -> np.ndarray:
     """Component of E (V/km) or B (nT) on its nodes of the physical domain in the ground
     nearest to the surface: z = 0 for the components on the planes of the nodes, z = -cell/2
     for the components half a cell above the nodes (index k_g - 1, at k_g - 1/2)."""
@@ -79,7 +85,11 @@ def component_nearest_to_surface(run, name, component_index, time_index):
     )
 
 
-def norm_at_top_cell_centres(run, name, time_index):
+def norm_at_top_cell_centres(
+    run: dict[str, np.ndarray],
+    name: str,
+    time_index: int,
+) -> np.ndarray:
     """|E| (V/km) or |B| (nT) at the centres (i + 1/2, j + 1/2, k_g - 1/2) of the top ground
     cells of the physical domain: each component is averaged over its nodes of that cell
     around the centre (along every axis where it lies on the node planes)."""
@@ -103,7 +113,14 @@ def norm_at_top_cell_centres(run, name, time_index):
     return unit_factors[name] * np.sqrt(square_sum)
 
 
-def show_map(axes, values, x_offset, y_offset, value_range, colorbar_label):
+def show_map(
+    axes: plt.Axes,
+    values: np.ndarray,
+    x_offset: float,
+    y_offset: float,
+    value_range: tuple[float, float],
+    colorbar_label: str,
+) -> None:
     """Values on the nodes (i + x_offset, j + y_offset) of the physical domain, in cells."""
     edges = np.linspace(*value_range, color_bin_count + 1)
     x_count, y_count = values.shape
@@ -246,7 +263,7 @@ component_headers = (
 )
 
 
-def create_station_figure(title):
+def create_station_figure(title: str) -> tuple[plt.Figure, SubFigure, np.ndarray]:
     """Map of the numbered stations on top, below one row per station and one column per
     component of B, against t."""
     figure = plt.figure(figsize=(10, 2.6 + 1.25 * station_count), layout="constrained")

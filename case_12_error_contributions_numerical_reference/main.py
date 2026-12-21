@@ -1,5 +1,6 @@
 # ruff: noqa: I001
 import os
+from collections.abc import Callable
 from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
@@ -49,14 +50,14 @@ numerical_reference_factor = 32
 
 
 # source current
-def sheet_current(time):
+def sheet_current(time: float | np.ndarray) -> float | np.ndarray:
     return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
 
 
-def make_source_current(cell_size):
+def make_source_current(cell_size: float) -> Callable[[np.ndarray, float], np.ndarray]:
     """source_current(position, time) on the grid with this cell size."""
 
-    def source_current(position, time):
+    def source_current(position: np.ndarray, time: float) -> np.ndarray:
         """J (A/m^2) at position (x, y, z) and time: the sheet as its mean over a dual face of height cell_size."""
         x, y, z = position
         current_density = np.zeros((3, *position.shape[1:]))
@@ -69,12 +70,12 @@ def make_source_current(cell_size):
 
 
 # output
-def results_folder(space_refinement, time_refinement):
+def results_folder(space_refinement: int, time_refinement: int) -> str:
     """Folder of one simulation; its fields are saved every time_refinement steps, at the same times in all of them."""
     return f"results/space{space_refinement}_time{time_refinement}"
 
 
-def check_inputs(cell_size, simulation_time_step):
+def check_inputs(cell_size: float, simulation_time_step: float) -> None:
     """Raise if the domain lengths, alpha_max or the time step are not valid for this cell size."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),

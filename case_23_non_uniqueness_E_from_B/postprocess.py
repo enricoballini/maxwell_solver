@@ -1,5 +1,6 @@
 import os
 import shutil
+from collections.abc import Sequence
 from pdb import set_trace as st
 
 import domain
@@ -33,18 +34,18 @@ physical_region = tuple(
 )
 
 
-def load_field(run_number, field_name, step):
+def load_field(run_number: int, field_name: str, step: int) -> np.ndarray:
     return np.load(f"results/run_{run_number}/{field_name}_{step:06d}.npy")
 
 
-def l2_norm(field):
+def l2_norm(field: np.ndarray) -> float:
     """||field||_{L^2} over the physical domain, (component, i, j, k)."""
     return np.sqrt(domain.cell_size**3) * np.linalg.norm(
         field[(slice(None), *physical_region)]
     )
 
 
-def compute_distances():
+def compute_distances() -> np.ndarray:
     """||E2 - E1||, ||B2 - B1||, ||E1||, ||B1|| at every step, shape (steps, 4)."""
     distances = []
     for step in range(1, main.step_count + 1):
@@ -61,7 +62,7 @@ def compute_distances():
     return np.array(distances)
 
 
-def compute_potential_gradient_norm():
+def compute_potential_gradient_norm() -> float:
     """||grad_h phi||_{L^2} on the E edges of the physical domain."""
     edge_positions = solver.create_source_node_positions(
         domain.cell_size, [index for n in domain.grid_shape for index in (0, n - 1)]
@@ -76,7 +77,7 @@ def compute_potential_gradient_norm():
     )
 
 
-def print_distances(distances, potential_gradient_norm):
+def print_distances(distances: np.ndarray, potential_gradient_norm: float) -> None:
     decay_per_step = (
         2 * main.vacuum_permittivity * main.relative_permittivity[0]
         - main.conductivity * main.time_step
@@ -102,7 +103,7 @@ def print_distances(distances, potential_gradient_norm):
         )
 
 
-def distance_figure(distances, potential_gradient_norm):
+def distance_figure(distances: np.ndarray, potential_gradient_norm: float) -> None:
     times = np.arange(1, main.step_count + 1) * main.time_step
     elapsed = times - main.time_step
     figure, axes = plt.subplots(figsize=(3.1, 2.0), layout="constrained")
@@ -134,7 +135,7 @@ def distance_figure(distances, potential_gradient_norm):
     figure.savefig("results/figures/distance.pdf")
 
 
-def field_figure():
+def field_figure() -> None:
     samples = [1, round(main.relaxation_time / main.time_step) + 1, main.step_count]
     panels = [
         (r"$|\mathbf{E}_1|$ (V/m)", 1, "E", 1),
@@ -190,12 +191,12 @@ def field_figure():
 # K.pvd (A/m): the surface current of the source, along x on the J_x nodes of the plane z = 0 (the sheet), at the time of each snapshot.
 
 
-def position_km(node_indices):
+def position_km(node_indices: np.ndarray | Sequence[float]) -> np.ndarray:
     origin = [domain.pml_width, domain.pml_width, main.sheet_z]
     return (np.asarray(node_indices) * domain.cell_size - origin) / 1e3
 
 
-def pml_nodes(shape, is_dual):
+def pml_nodes(shape: tuple[int, ...], is_dual: bool) -> np.ndarray:
     in_pml = np.ones(shape)
     in_pml[
         tuple(
@@ -209,7 +210,7 @@ def pml_nodes(shape, is_dual):
     return in_pml
 
 
-def grid_planes(is_dual):
+def grid_planes(is_dual: bool) -> tuple[list[np.ndarray], dict[str, list[float]]]:
     shift = 0.5 if is_dual else 0
     node_count = [n - 1 if is_dual else n for n in domain.grid_shape]
     first_physical_node = domain.pml_layer_count - 1
@@ -243,7 +244,7 @@ def grid_planes(is_dual):
     return polylines, {"pml": pml_tags, "dual": [float(is_dual)] * len(pml_tags)}
 
 
-def write_paraview_files():
+def write_paraview_files() -> None:
     folder = "results/paraview"
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(f"{folder}/steps")

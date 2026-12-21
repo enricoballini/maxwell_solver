@@ -32,7 +32,7 @@ plt.close()
 E_file_names = sorted(glob.glob("results/E_*.npy"))
 
 
-def load_surface_E(E_file_name):
+def load_surface_E(E_file_name: str) -> np.ndarray:
     """Ex and Ey (V/m) on the ground surface, shape (2, nodes along x, nodes along y)."""
     return np.load(E_file_name, mmap_mode="r")[:2, :, :, main.ground_layer_count]
 
@@ -83,21 +83,25 @@ frames[0].save("results/figures/Ex_Ey.gif", save_all=True, append_images=frames[
 # domain_box.vtp, pml_outer_box.vtp: the PML (domain.pml_size cells on every side) is in between. The array pml is 1 in the PML, dual is 1 on the dual grid.
 
 
-def position_km(node_x, node_y, node_z):
+def position_km(
+    node_x: float | np.ndarray, node_y: float | np.ndarray, node_z: float | np.ndarray
+) -> np.ndarray:
     """Positions (km), shape (..., 3), of nodes given by their indices along x, y, z (half-integers on the dual grid)."""
     origin = [domain.pml_size, domain.pml_size, main.ground_layer_count]
     node_indices = np.stack(np.broadcast_arrays(node_x, node_y, node_z), axis=-1)
     return (node_indices - origin) * domain.cell_size / 1e3
 
 
-def nodes_in_pml(node_count_x, node_count_y):
+def nodes_in_pml(node_count_x: int, node_count_y: int) -> np.ndarray:
     """1 on the nodes of the PML, 0 in the physical domain (the nodes with the domain on both sides)."""
     in_pml = np.ones((node_count_x, node_count_y))
     in_pml[domain.pml_size : node_count_x - domain.pml_size, domain.pml_size : node_count_y - domain.pml_size] = 0
     return in_pml
 
 
-def create_surface_grid_lines(node_counts, is_dual):
+def create_surface_grid_lines(
+    node_counts: tuple[int, int], is_dual: bool
+) -> tuple[list[np.ndarray], dict[str, list[float]]]:
     """Lines along x and y through the nodes of the surface plane, cut where the PML starts; returns the polylines and their cell arrays."""
     shift = 0.5 if is_dual else 0
     line_counts = [n - 1 if is_dual else n for n in node_counts]
@@ -121,7 +125,7 @@ def create_surface_grid_lines(node_counts, is_dual):
     return polylines, {"pml": pml_flags, "dual": [float(is_dual)] * len(pml_flags)}
 
 
-def write_paraview_files():
+def write_paraview_files() -> None:
     os.makedirs("results/paraview/steps", exist_ok=True)
     for old_file in glob.glob("results/paraview/*.vt[ip]") + glob.glob("results/paraview/*.pvd") + glob.glob("results/paraview/steps/*.vt[ip]"):
         os.remove(old_file)

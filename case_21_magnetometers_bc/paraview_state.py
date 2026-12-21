@@ -1,6 +1,7 @@
 import os
 import sys
 from pdb import set_trace as st
+from typing import Any
 
 import numpy as np
 from paraview import servermanager
@@ -59,7 +60,11 @@ scalar_bar_room = 250  # km, free space on the right of a view with a scalar bar
 current_arrow_stride = 5  # nodes between two arrows of a current or of a Green's function
 
 
-def make_labels(name, labels, size):
+def make_labels(
+    name: str,
+    labels: list[tuple[str, float, float]],
+    size: float,
+) -> Any:
     """One source with the texts of labels = [(text, x, y), ...] of height size (km).
 
     One source for all of them: every text source shown in a view is one more actor, and with 12 or more the offscreen renderer of pvbatch runs out of textures.
@@ -90,7 +95,7 @@ output.ShallowCopy(all_labels.GetOutput())
     return source
 
 
-def show_graticule(target_view, height):
+def show_graticule(target_view: Any, height: float) -> None:
     """Parallels and meridians with their labels in target_view, lifted by height (km) from the ground."""
     for source in (sources["graticule"], graticule_labels):
         display = Show(source, target_view)
@@ -102,7 +107,7 @@ def show_graticule(target_view, height):
     label_display.Ambient, label_display.Diffuse = 1.0, 0.0
 
 
-def show_stations(target_view, height):
+def show_stations(target_view: Any, height: float) -> None:
     """White crosses at the stations in target_view, lifted by height (km) from the ground."""
     display = Show(sources["stations"], target_view)
     display.ColorArrayName = ["POINTS", ""]
@@ -112,7 +117,12 @@ def show_stations(target_view, height):
     display.Translation = [0, 0, height]
 
 
-def add_title(target_view, name, title, bounds):
+def add_title(
+    target_view: Any,
+    name: str,
+    title: str,
+    bounds: tuple[float, ...],
+) -> None:
     """Title above the northern edge of the horizontal bounds. 3D text: with many 2D text actors pvbatch runs out of textures."""
     display = show_white(a3DText(registrationName=name, Text=title), target_view)
     display.Ambient, display.Diffuse = 1.0, 0.0
@@ -120,7 +130,7 @@ def add_title(target_view, name, title, bounds):
     display.Translation = [bounds[0], bounds[3] + title_size / 2, 0]
 
 
-def add_plane_arrows(name, source, array_name):
+def add_plane_arrows(name: str, source: Any, array_name: str) -> Any:
     """Arrows of array_name every current_arrow_stride nodes of a source that is one horizontal node plane."""
     coarse = ExtractSubset(registrationName=f"{name}_every_nth_node", Input=source)
     coarse.UpdatePipeline()
@@ -134,14 +144,19 @@ def add_plane_arrows(name, source, array_name):
     return arrows
 
 
-def show_white(source, target_view):
+def show_white(source: Any, target_view: Any) -> Any:
     display = Show(source, target_view)
     display.ColorArrayName = ["POINTS", ""]
     display.AmbientColor = display.DiffuseColor = [1.0, 1.0, 1.0]
     return display
 
 
-def look_from_above(target_view, bounds, room_on_the_right, panel_aspect_ratio=1.0):
+def look_from_above(
+    target_view: Any,
+    bounds: tuple[float, ...],
+    room_on_the_right: float,
+    panel_aspect_ratio: float = 1.0,
+) -> None:
     """Parallel projection from the top, x to the right and y upwards, fitted to the horizontal bounds and the title.
 
     room_on_the_right (km): space left free for a scalar bar. panel_aspect_ratio: width over height of the view, the map is fitted to the narrower side.
@@ -214,7 +229,7 @@ for field, unit in [("E", "V/km"), ("B", "nT")]:
     paraview_scene.add_arrows(view, source, field, "No scale array", scale_factor=15, maximum_sample_count=1000)
 
 
-def array_magnitudes(source, array_name, times):
+def array_magnitudes(source: Any, array_name: str, times: list[float]) -> np.ndarray:
     """|array_name| of source at all its points and the given times, one array."""
     magnitudes = []
     for time in times:

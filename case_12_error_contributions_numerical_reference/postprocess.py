@@ -1,4 +1,5 @@
 import os
+from collections.abc import Iterable, Iterator, Sequence
 from pdb import set_trace as st
 
 import domain
@@ -17,7 +18,12 @@ magnetic_offsets = 0.5 - electric_offsets
 quadrature_points_reference_solution = 32
 
 
-def reference_solution(x, y, z, time):
+def reference_solution(
+    x: float | np.ndarray,
+    y: float | np.ndarray,
+    z: float | np.ndarray,
+    time: float,
+) -> tuple[np.ndarray, np.ndarray]:
     """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
     height = np.broadcast_to(z - main.sheet_z, np.broadcast(x, y, z).shape)
     permittivity = main.relative_permittivity[0] * main.vacuum_permittivity
@@ -75,7 +81,7 @@ def reference_solution(x, y, z, time):
     return electric, magnetic
 
 
-def error_nodes(space_refinement):
+def error_nodes(space_refinement: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The domain: one x node in the middle, all y and z nodes."""
     return (
         np.array(
@@ -100,7 +106,11 @@ def error_nodes(space_refinement):
     )
 
 
-def node_positions(cell_size, node_indices, offset):
+def node_positions(
+    cell_size: float,
+    node_indices: Sequence[np.ndarray],
+    offset: np.ndarray,
+) -> tuple[np.ndarray, ...]:
     return np.meshgrid(
         *[
             cell_size * (indices + shift)
@@ -110,7 +120,7 @@ def node_positions(cell_size, node_indices, offset):
     )
 
 
-def exact_samples(space_refinement):
+def exact_samples(space_refinement: int) -> Iterator[np.ndarray]:
     refined_cell_size = domain.cell_size / space_refinement
     error_node_indices = error_nodes(space_refinement)
     for sample in range(1, main.step_count + 1):
@@ -128,7 +138,10 @@ def exact_samples(space_refinement):
         )
 
 
-def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
+def relative_errors(
+    samples_in_time: Iterable[np.ndarray],
+    references_in_time: Iterable[np.ndarray],
+) -> np.ndarray:  # e_E, e_B
     difference_maximum, reference_maximum = np.zeros(2), np.zeros(2)
     for samples, reference in zip(samples_in_time, references_in_time, strict=True):
         difference_maximum = np.maximum(
@@ -141,7 +154,7 @@ def relative_errors(samples_in_time, references_in_time):  # e_E, e_B
     return difference_maximum / reference_maximum
 
 
-def load_samples(space_refinement, time_refinement):
+def load_samples(space_refinement: int, time_refinement: int) -> np.ndarray:
     """E and B on the error nodes at every saved time, shape (sample, E or B, component, y, z)."""
     folder = main.results_folder(space_refinement, time_refinement)
     error_region = np.ix_(range(3), *error_nodes(space_refinement))
@@ -158,7 +171,7 @@ def load_samples(space_refinement, time_refinement):
     )
 
 
-def error_contributions():
+def error_contributions() -> None:
     """Against the exact solution: e = C1 cell size^2 + C2 time step^2.
     Against the numerical solution on the same grid: e = |C2| time step^2.
     C2 from the second, C1 from the difference of the two."""

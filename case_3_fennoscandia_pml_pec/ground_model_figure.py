@@ -8,12 +8,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import BoundaryNorm
 from utils import preprocess
+from utils.grid import Grid
 
 matplotlib.use("Agg")
 plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 9})
 
 
-def plot_map(node_values, bin_edges, colorbar_ticks, colorbar_label, file_name, grid):
+def plot_map(
+    node_values: np.ndarray,
+    bin_edges: np.ndarray,
+    colorbar_ticks: np.ndarray,
+    colorbar_label: str,
+    file_name: str,
+    grid: Grid,
+) -> None:
     """Map over the physical domain of a value per ground node; NaN is drawn white."""
     x_nodes = domain.cell_size / 1e3 * np.arange(grid.domain_shape[0])  # km
     y_nodes = domain.cell_size / 1e3 * np.arange(grid.domain_shape[1])  # km
