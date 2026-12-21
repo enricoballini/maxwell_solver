@@ -90,8 +90,7 @@ def create_simulation(
     pml_kappa_max; alpha as depth^pml_alpha_grading_order up to pml_alpha_max (S/m).
 
     Initial conditions: E = H = 0 and all the PML memory = 0 at t = 0. This is hardcoded in
-    src/simulation.cuh (allocate_zeros_on_device), there is no way to set another initial
-    state. initial_condition is only a reminder of this: it must be None.
+    src/simulation.cuh (allocate_zeros_on_device). initial_condition is only a reminder: it must be None.
     """
     if initial_condition is not None:
         raise NotImplementedError(
@@ -123,7 +122,9 @@ def create_simulation(
         "xyz", conductivity, relative_permittivity
     ):
         fdtd.set_conductivity(gpu_solver_pointer, axis, axis_conductivity)
-        fdtd.set_relative_permittivity(gpu_solver_pointer, axis, axis_relative_permittivity)
+        fdtd.set_relative_permittivity(
+            gpu_solver_pointer, axis, axis_relative_permittivity
+        )
     source_arguments_given = [
         argument is not None
         for argument in (source_current, is_in_source_region, coordinate_origin_node)
@@ -177,7 +178,9 @@ def advance_n_timestep(simulation: Simulation, n: int) -> tuple[np.ndarray, np.n
         if simulation.add_sources_hook is not None:
             simulation.add_sources_hook(gpu_solver_pointer, step)  # J^{step+1/2}
         if step == last_step_idx - 1:
-            previous_H = read_vector_field(gpu_solver_pointer, "H")  # H^{last_step_idx-1/2}
+            previous_H = read_vector_field(
+                gpu_solver_pointer, "H"
+            )  # H^{last_step_idx-1/2}
         fdtd.update_magnetic_field(gpu_solver_pointer)  # H^{step+3/2}
         update_bc_magnetic_field(
             gpu_solver_pointer, simulation.boundary_condition_data_per_face, step + 1
@@ -210,7 +213,9 @@ def find_source_region_box(
         node_positions = create_component_node_positions(
             grid.cell_size, whole_grid_indices, component, coordinate_origin_node
         )
-        component_is_in_region = np.asarray(is_in_source_region(node_positions), dtype=bool)
+        component_is_in_region = np.asarray(
+            is_in_source_region(node_positions), dtype=bool
+        )
         if component_is_in_region.shape != node_positions.shape[1:]:
             raise ValueError(
                 f"is_in_source_region returns shape {component_is_in_region.shape}, "
@@ -295,7 +300,9 @@ def add_source_current(simulation: Simulation, step: int):
             )
 
 
-def update_bc_magnetic_field(gpu_solver_pointer, boundary_condition_data_per_face, step):
+def update_bc_magnetic_field(
+    gpu_solver_pointer, boundary_condition_data_per_face, step
+):
     """PML correction of H^{n+1/2}, then the given tangential H on the PMC faces."""
     fdtd.add_pml_correction_to_magnetic_field(gpu_solver_pointer)
     for face, data in boundary_condition_data_per_face.items():

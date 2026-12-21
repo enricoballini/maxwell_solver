@@ -328,6 +328,7 @@ if __name__ == "__main__":
     boundary_condition_data_per_face = {}  # no PMC, only PML
 
     initial_condition = None  # E = H = 0 at t = 0, hardcoded in src
+
     print("reference run: sheet current, ground below", flush=True)
     simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,

@@ -242,11 +242,6 @@ public:
         box_node_count_x, box_node_count_y, box_node_count_z);
   }
 
-  // Data of a PMC face (type 1): the tangential H in the half cell outside the wall at t_{n+1/2}, to be
-  // called after the update of H of step n and before the update of E. The two components are the
-  // H components along the two other axes (Hy, Hz for an x face; Hx, Hz for a y face; Hx, Hy for a z
-  // face), each one value per node of the plane of the face, the lower axis fastest. The values replace
-  // the ones the update of H gave in the slab, except for the components that stay 0 on the outer faces.
   void set_tangential_magnetic_field(int face, const real *first_component, const real *second_component)
   {
     if (face < 0 || face > 5 || !face_is_pmc[face])
