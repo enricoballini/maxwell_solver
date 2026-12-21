@@ -35,6 +35,9 @@ pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
+# GPU
+threads_per_block = 1024  # GPU threads per block, speed only
+
 # magnetometer data (IMAGE network, 10 s samples) and the simulated time window
 data_date = "20240510"  # YYYYMMDD, UT
 window_start_time = "22:30:00"  # UT, t_0
@@ -343,6 +346,7 @@ if __name__ == "__main__":
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
+        threads_per_block=threads_per_block,
         pml_alpha_max=pml_alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

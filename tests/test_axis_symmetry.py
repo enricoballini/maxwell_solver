@@ -14,6 +14,10 @@ from utils import grid, sources  # noqa: E402
 cell_size = 1.0
 time_step = 0.99 * cell_size / np.sqrt(3)  # speed of light 1
 step_count = 200
+
+# GPU
+threads_per_block = 1024  # GPU threads per block, speed only
+
 cube_grid = grid.Grid(
     cell_size=cell_size,
     domain_xyz_lengths=(16 * cell_size,) * 3,
@@ -48,6 +52,7 @@ def run_line_current(current_axis):
         grid=cube_grid,
         time_step=time_step,
         boundary_condition_data_per_face={},
+        threads_per_block=threads_per_block,
         pml_alpha_max=1e-8,
         pml_grading_order=3,
         pml_alpha_grading_order=1,

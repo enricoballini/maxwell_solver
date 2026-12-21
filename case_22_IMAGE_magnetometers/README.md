@@ -35,7 +35,7 @@ Cost on the laptop GPU, about 1 ms per step (1.3 million nodes): 1 min = 3.1e6 s
 1. `main.py`: data of the window, downsampled in time (`downsample_in_time`), on the chosen stations.
 2. `utils/interpolation.py`: interpolation in space on the plane of the top face at every data time
    (Shepard weights with gradient correction, $p = 4$, $\nu = 1$), in time between the data times and the ramp.
-3. `src`: `create_simulation(..., boundary_condition_data_per_face)`; `boundary_condition_data_per_face["z_high"](n)` gives $H_x$, $H_y$ at
+3. `src`: `create_simulation(..., boundary_condition_data_per_face)`; `boundary_condition_data_per_face["z_high"](n)` gives $H_x$, $H_y$, `None` (for $H_z$) at
    $t_{n+1/2}$, set after every update of $\mathbf H$. Test: `tests/test_pmc_faces.py`.
 
 ## Results

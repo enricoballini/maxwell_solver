@@ -10,17 +10,11 @@
 
 using real = float;
 constexpr size_t bytes_per_real = sizeof(real);
-constexpr size_t threads_per_block = 1024;
 
 [[noreturn]] inline void exit_with_error(const char *message)
 {
   fprintf(stderr, "%s\n", message);
   exit(1);
-}
-
-inline size_t blocks_for(size_t thread_count)
-{
-  return (thread_count + threads_per_block - 1) / threads_per_block;
 }
 
 // Order of the calls: set_vacuum, set_pml, set_boundary_conditions and set_grid, then set_conductivity and
@@ -87,13 +81,21 @@ public:
   // face_types: 6 values, 0 for a PML face, 1 for a PMC face
   void set_boundary_conditions(const int *face_types)
   {
-    for (int face = 0; face < 6; face++)
+    for (int face_idx = 0; face_idx < 6; face_idx++)
     {
-      if (face_types[face] != 0 && face_types[face] != 1)
+      if (face_types[face_idx] != 0 && face_types[face_idx] != 1)
         exit_with_error("set_boundary_conditions: face types are 0 (PML) or 1 (PMC).");
-      face_is_pmc[face] = face_types[face] == 1;
+      face_is_pmc[face_idx] = face_types[face_idx] == 1;
     }
     boundary_conditions_are_set = true;
+  }
+
+  // How many GPU threads work together in one block, a multiple of 32 up to 1024; it changes the speed only
+  void set_threads_per_block(size_t threads_per_block)
+  {
+    if (threads_per_block == 0 || threads_per_block > 1024 || threads_per_block % 32 != 0)
+      exit_with_error("set_threads_per_block: a multiple of 32, at most 1024.");
+    this->threads_per_block = threads_per_block;
   }
 
   void set_grid(real cell_size, real time_step, size_t node_count_x, size_t node_count_y, size_t node_count_z)
@@ -142,6 +144,8 @@ public:
       exit_with_error("prepare_time_stepping: call set_pml first.");
     if (!boundary_conditions_are_set)
       exit_with_error("prepare_time_stepping: call set_boundary_conditions first.");
+    if (threads_per_block == 0)
+      exit_with_error("prepare_time_stepping: call set_threads_per_block first.");
     for (int axis = 0; axis < 3; axis++)
       if (conductivity_at_E[axis].empty() || relative_permittivity_at_E[axis].empty())
         exit_with_error("prepare_time_stepping: call set_conductivity and set_relative_permittivity for every axis first.");
@@ -242,23 +246,24 @@ public:
         box_node_count_x, box_node_count_y, box_node_count_z);
   }
 
-  void set_tangential_magnetic_field(int face, const real *first_component, const real *second_component)
+  void set_tangential_magnetic_field(int face_idx, const real *H_data_along_first_axis_tangent_to_face,
+                                     const real *H_data_along_second_axis_tangent_to_face)
   {
-    if (face < 0 || face > 5 || !face_is_pmc[face])
+    if (!face_is_pmc[face_idx])
       exit_with_error("set_tangential_magnetic_field: the face is not a PMC face.");
-    const size_t face_axis = face / 2;
-    const size_t first_plane_axis = face_axis == 0 ? 1 : 0;
-    const size_t second_plane_axis = face_axis == 2 ? 1 : 2;
-    const size_t plane_node_count = node_count_along(first_plane_axis) * node_count_along(second_plane_axis);
-    const size_t slab_index = face % 2 == 0 ? 0 : node_count_along(face_axis) - 2;
-    cudaMemcpyAsync(face_data_device, first_component, plane_node_count * bytes_per_real, cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(face_data_device + plane_node_count, second_component, plane_node_count * bytes_per_real,
+    const size_t face_normal_axis = face_idx / 2; // faces come in pairs per axis: 0/2 = 1/2 = 0, 2/2 = 3/2 = 1, 4/2 = 5/2 = 2
+    const size_t first_axis_tangent_to_face = face_normal_axis == 0 ? 1 : 0;
+    const size_t second_axis_tangent_to_face = face_normal_axis == 2 ? 1 : 2;
+    const size_t plane_node_count = node_count_along(first_axis_tangent_to_face) * node_count_along(second_axis_tangent_to_face);
+    const size_t face_layer_idx = face_idx % 2 == 0 ? 0 : node_count_along(face_normal_axis) - 2;
+    cudaMemcpyAsync(face_data_device, H_data_along_first_axis_tangent_to_face, plane_node_count * bytes_per_real, cudaMemcpyHostToDevice, stream);
+    cudaMemcpyAsync(face_data_device + plane_node_count, H_data_along_second_axis_tangent_to_face, plane_node_count * bytes_per_real,
                     cudaMemcpyHostToDevice, stream);
     cudaStreamSynchronize(stream); // the caller may overwrite the arrays on return
     real *const H_component_device[] = {Hx_device, Hy_device, Hz_device};
     set_tangential_magnetic_field_kernel<<<blocks_for(plane_node_count), threads_per_block, 0, stream>>>(
-        H_component_device[first_plane_axis], H_component_device[second_plane_axis],
-        face_data_device, face_data_device + plane_node_count, face_axis, slab_index,
+        H_component_device[first_axis_tangent_to_face], H_component_device[second_axis_tangent_to_face],
+        face_data_device, face_data_device + plane_node_count, face_normal_axis, face_layer_idx,
         node_count_x, node_count_y, node_count_z, nodes_per_z_layer);
   }
 
@@ -433,7 +438,13 @@ private:
         }
   }
 
+  size_t blocks_for(size_t thread_count) const
+  {
+    return (thread_count + threads_per_block - 1) / threads_per_block;
+  }
+
   cudaStream_t stream;
+  size_t threads_per_block = 0;
   bool grid_is_set = false;
   bool vacuum_is_set = false;
   bool pml_is_set = false;

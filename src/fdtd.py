@@ -29,6 +29,7 @@ for _function_name, _argument_types in {
         ctypes.c_void_p,
         np.ctypeslib.ndpointer(dtype=np.int32, flags="C_CONTIGUOUS"),
     ],
+    "set_threads_per_block": [ctypes.c_void_p, ctypes.c_size_t],
     "set_grid": [
         ctypes.c_void_p,
         ctypes.c_float,
@@ -123,6 +124,10 @@ def set_boundary_conditions(gpu_solver_pointer, boundary_condition_per_face):
     )
 
 
+def set_threads_per_block(gpu_solver_pointer, threads_per_block):
+    _library.set_threads_per_block(gpu_solver_pointer, int(threads_per_block))
+
+
 def set_grid(gpu_solver_pointer, cell_size, time_step, node_counts):
     _library.set_grid(
         gpu_solver_pointer,
@@ -182,24 +187,31 @@ def add_current_density(gpu_solver_pointer, axis, first_node, current_density):
     )
 
 
-def set_tangential_magnetic_field(gpu_solver_pointer, face, first_component, second_component):
+def set_tangential_magnetic_field(gpu_solver_pointer, face, Hx, Hy, Hz):
     """Data H (A/m) at t_{n+1/2} on the PMC face face (a name of face_names), after the update of H of
-    step n. The components are H along the two other axes in increasing order (Hy, Hz for an x face;
-    Hx, Hz for a y face; Hx, Hy for a z face), each one value per node of the plane of the face."""
+    step n. The component normal to the face is None (Hx for an x face, Hy for a y face, Hz for a
+    z face); the other two are arrays with one value per node of the plane of the face."""
     face_index = face_names.index(face)
+    face_normal_axis = face_index // 2
     node_counts = _node_counts(gpu_solver_pointer)
     plane_shape = tuple(
-        count for axis, count in enumerate(node_counts) if axis != face_index // 2
+        count for axis, count in enumerate(node_counts) if axis != face_normal_axis
     )
-    components = [
+    H_components = (Hx, Hy, Hz)
+    if H_components[face_normal_axis] is not None:
+        raise ValueError(
+            f"set_tangential_magnetic_field: H{'xyz'[face_normal_axis]} is normal to the face {face}, give None"
+        )
+    tangential_components = [
         np.asfortranarray(component, dtype=np.float32)
-        for component in (first_component, second_component)
+        for axis, component in enumerate(H_components)
+        if axis != face_normal_axis
     ]
-    if any(component.shape != plane_shape for component in components):
+    if any(component.shape != plane_shape for component in tangential_components):
         raise ValueError(
             f"set_tangential_magnetic_field: arrays of shape {plane_shape}"
         )
-    _library.set_tangential_magnetic_field(gpu_solver_pointer, face_index, *components)
+    _library.set_tangential_magnetic_field(gpu_solver_pointer, face_index, *tangential_components)
 
 
 def read_field(gpu_solver_pointer, field_name):

@@ -58,6 +58,9 @@ def source_current(position: np.ndarray, time: float) -> np.ndarray:
     return current_density
 
 
+# GPU
+threads_per_block = 1024  # GPU threads per block, speed only
+
 # output
 steps_between_output_saves = 2
 
@@ -83,6 +86,7 @@ if __name__ == "__main__":
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
+        threads_per_block=threads_per_block,
         pml_alpha_max=pml_alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

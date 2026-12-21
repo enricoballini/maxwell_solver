@@ -156,7 +156,7 @@ def create_boundary_fields(
 
 
 def make_boundary_data(data_times, boundary_fields, t_minus, time_step):
-    """boundary_condition_data_per_face function of the top face: H_x, H_y (A/m) at
+    """boundary_condition_data_per_face function of the top face: H_x, H_y (A/m) and None for H_z, at
     t_{n+1/2} = t_minus + (n + 1/2) time_step, from the data at data_times (s) and the ramp
     from t_minus (s). The simulation starts at t_minus: step n is at t_minus + n time_step."""
 
@@ -164,7 +164,7 @@ def make_boundary_data(data_times, boundary_fields, t_minus, time_step):
         field = interpolate_in_time(
             data_times, boundary_fields, t_minus + (step + 0.5) * time_step, t_minus
         )
-        return field[0], field[1]
+        return field[0], field[1], None
 
     return boundary_data
 

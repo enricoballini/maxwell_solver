@@ -38,6 +38,7 @@ fdtd.set_pml(
     sigma_max_factor=0.8,
 )
 fdtd.set_boundary_conditions(gpu_solver_pointer, {name: "pml" for name in fdtd.face_names})
+fdtd.set_threads_per_block(gpu_solver_pointer, 1024)
 fdtd.set_grid(gpu_solver_pointer, delX, delT, (Nx, Ny, Nz))
 for axis in "xyz":
     fdtd.set_conductivity(gpu_solver_pointer, axis, sigma)

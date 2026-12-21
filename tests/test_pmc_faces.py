@@ -71,6 +71,7 @@ def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_so
         sigma_max_factor=0.8,
     )
     fdtd.set_boundary_conditions(gpu_solver_pointer, simulation_grid.boundary_condition_per_face)
+    fdtd.set_threads_per_block(gpu_solver_pointer, 1024)
     fdtd.set_grid(gpu_solver_pointer, cell_size, time_step, simulation_grid.shape)
     for axis, conductivity, relative_permittivity in zip("xyz", *materials):
         fdtd.set_conductivity(gpu_solver_pointer, axis, conductivity)
@@ -177,16 +178,15 @@ def compare_box_with_reference(pmc_faces):
 
     def create_face_data(face):
         axis = "xyz".index(face[0])
-        first_axis, second_axis = [other for other in range(3) if other != axis]
         slab_in_box = 0 if face.endswith("low") else box_shape[axis] - 2
         index = list(box_in_reference)
         index[axis] = slab_in_box + extra_low[axis]
 
         def data(step):
             magnetic_field = magnetic_history[step]
-            return (
-                magnetic_field[first_axis][tuple(index)],
-                magnetic_field[second_axis][tuple(index)],
+            return tuple(
+                None if component == axis else magnetic_field[component][tuple(index)]
+                for component in range(3)
             )
 
         return data

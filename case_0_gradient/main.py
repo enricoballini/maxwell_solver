@@ -44,6 +44,9 @@ gradient_end_node = 135
 gradient_factor = 1.1
 air_conductivity = 0.0  # S/m
 
+# GPU
+threads_per_block = 1024  # GPU threads per block, speed only
+
 # output
 steps_between_output_saves = 1000  # steps
 
@@ -179,6 +182,7 @@ if __name__ == "__main__":
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
+        threads_per_block=threads_per_block,
         pml_alpha_max=pml_alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

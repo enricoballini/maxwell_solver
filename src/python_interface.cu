@@ -27,6 +27,11 @@ extern "C"
         simulation_at(handle).set_boundary_conditions(face_types);
     }
 
+    void set_threads_per_block(void *handle, size_t threads_per_block)
+    {
+        simulation_at(handle).set_threads_per_block(threads_per_block);
+    }
+
     void set_grid(void *handle, real cell_size, real time_step, size_t node_count_x, size_t node_count_y,
                   size_t node_count_z)
     {
@@ -59,10 +64,11 @@ extern "C"
                                                   box_node_count_z, current_density);
     }
 
-    void set_tangential_magnetic_field(void *handle, int face, const real *first_component,
-                                       const real *second_component)
+    void set_tangential_magnetic_field(void *handle, int face, const real *H_data_along_first_axis_tangent_to_face,
+                                       const real *H_data_along_second_axis_tangent_to_face)
     {
-        simulation_at(handle).set_tangential_magnetic_field(face, first_component, second_component);
+        simulation_at(handle).set_tangential_magnetic_field(face, H_data_along_first_axis_tangent_to_face,
+                                                            H_data_along_second_axis_tangent_to_face);
     }
 
     void copy_field_to_host(void *handle, int field, real *destination)

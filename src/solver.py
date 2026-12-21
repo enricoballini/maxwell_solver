@@ -42,6 +42,7 @@ def create_simulation(
     boundary_condition_data_per_face: dict[
         str, Callable[[int], tuple[np.ndarray, np.ndarray]]
     ],
+    threads_per_block: int,
     #
     pml_alpha_max: float,
     pml_grading_order: float,
@@ -77,10 +78,13 @@ def create_simulation(
     add_sources_hook(simulation.gpu_solver_pointer, n) adds J^{n+1/2} by itself, with fdtd.add_current_density;
     see utils/sources.py.
 
+    threads_per_block: GPU threads per block, a multiple of 32 up to 1024; it changes the speed only.
+
     Grid: utils.grid.Grid, with the cell size, the nodes along each axis and the boundary
     condition of each face, "pml" (adds grid.pml_layer_count node layers) or "pmc" (one layer).
 
-    Boundary condition data: each "pmc" face -> function of the step n returning its tangential H (A/m) at t_{n+1/2}
+    Boundary condition data: each "pmc" face -> function of the step n returning (Hx, Hy, Hz) (A/m) at
+    t_{n+1/2} on the face, with None for the component normal to the face
 
     Materials: conductivity (S/m) and relative_permittivity, one per axis, each a
     number or an array on the grid.
@@ -117,6 +121,7 @@ def create_simulation(
         pml_sigma_max_factor,
     )
     fdtd.set_boundary_conditions(gpu_solver_pointer, grid.boundary_condition_per_face)
+    fdtd.set_threads_per_block(gpu_solver_pointer, threads_per_block)
     fdtd.set_grid(gpu_solver_pointer, grid.cell_size, time_step, grid.shape)
     for axis, axis_conductivity, axis_relative_permittivity in zip(
         "xyz", conductivity, relative_permittivity

@@ -47,6 +47,9 @@ projection_center_latitude = 63.83  # degrees, Umeå
 projection_center_longitude = 20.26  # degrees, Umeå
 projection_scale_factor = 1  # length factor at the center
 
+# GPU
+threads_per_block = 1024  # GPU threads per block, speed only
+
 # output
 steps_between_output_saves = 10_000  # steps
 
@@ -213,6 +216,7 @@ if __name__ == "__main__":
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
+        threads_per_block=threads_per_block,
         pml_alpha_max=pml_alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,

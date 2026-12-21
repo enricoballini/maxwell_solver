@@ -80,6 +80,9 @@ def make_is_in_source_region(
     return is_in_source_region
 
 
+# GPU
+threads_per_block = 1024  # GPU threads per block, speed only
+
 # output
 def results_folder(space_refinement: int, time_refinement: int) -> str:
     """Folder of one simulation; its fields are saved every time_refinement steps, at the same times in all of them."""
@@ -142,6 +145,7 @@ if __name__ == "__main__":
             grid=grid,
             time_step=refined_time_step,
             boundary_condition_data_per_face=boundary_condition_data_per_face,
+            threads_per_block=threads_per_block,
             pml_alpha_max=pml_alpha_max,
             pml_grading_order=pml_grading_order,
             pml_alpha_grading_order=pml_alpha_grading_order,
