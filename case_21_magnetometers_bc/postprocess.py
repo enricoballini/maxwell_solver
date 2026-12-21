@@ -13,6 +13,7 @@ import main_reconstruction  # noqa: E402
 import domain_reference  # noqa: E402 puts the folder of src and utils on the path
 import main_reference  # noqa: E402
 from utils import interpolation, preprocess, results, vtk_files  # noqa: E402
+import compare  # noqa: E402
 
 # Writes the results of main_reference.py and main_reconstruction.py as ParaView files in results/paraview/; paraview_state.py then writes fields.pvsm, which opens them all.
 # Time series at the measurement times:
@@ -21,6 +22,7 @@ from utils import interpolation, preprocess, results, vtk_files  # noqa: E402
 #   reference_current.pvd: surface current density (A/m) on the plane z = z0, array reference_current.
 #   reference_boundary.pvd, reconstructed_boundary.pvd: B_x, B_y (nT) on the plane k_g + 1/2 (z = 5 km) at the cell centres: the reference, and the boundary data of the reconstruction
 #   (interpolation of the station values at the measurement times), arrays reference_boundary and reconstructed_boundary.
+#   reference_div_B.pvd, reconstructed_div_B.pvd: array abs_div_B, |div B| (nT/km) at the centres of the cells of the ground (z <= 0) in the physical domain.
 # The reconstruction is the ground alone: its series and the difference series stop at the surface plane k_g (z = 0).
 # stations.vtp: a cross at every station. sigma.vti: vector (S/m) on the primal nodes.
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
@@ -243,6 +245,28 @@ def write_boundary_series(
     vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
 
 
+def write_divergence_series(
+    name: str,
+    divergence_magnitudes: np.ndarray,
+    times: np.ndarray,
+) -> None:
+    """Time series name.pvd of divergence_magnitudes (times, cells along x, y, z), |div B| (nT/km) at the centres of the cells of the ground in the physical domain."""
+    time_steps = []
+    for time_index, (time, divergence_magnitude) in enumerate(
+        zip(times, divergence_magnitudes)
+    ):
+        file_name = f"steps/{name}_{time_index:02d}.vti"
+        vtk_files.write_image_data(
+            f"results/paraview/{file_name}",
+            divergence_magnitude.shape,
+            position_km(domain_start[0] + 0.5, domain_start[1] + 0.5, domain_start[2] + 0.5),
+            spacing_km,
+            {"abs_div_B": divergence_magnitude},
+        )
+        time_steps.append((time, file_name))
+    vtk_files.write_collection(f"results/paraview/{name}.pvd", time_steps)
+
+
 for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
     polylines, cell_arrays = grid_planes(is_dual)
     vtk_files.write_polylines(
@@ -373,5 +397,18 @@ for field, scale, node_offset in [
         reconstructed_fields[field] - reference_fields[field][ground_layers],
         scale,
         node_offset,
+        times,
+    )
+print("writing div B", flush=True)
+for name, fields in [
+    ("reference", reference_fields),
+    ("reconstructed", reconstructed_fields),
+]:
+    divergence_times_cell_size = compare.divergence_in_ground(
+        fields["B"], ground_surface_z_index, domain_reference.reference_grid
+    )  # T
+    write_divergence_series(
+        f"{name}_div_B",
+        np.abs(divergence_times_cell_size) * nanotesla_per_tesla / cell_km,
         times,
     )

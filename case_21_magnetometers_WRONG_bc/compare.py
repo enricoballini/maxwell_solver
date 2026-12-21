@@ -15,8 +15,8 @@ import main_reference  # noqa: E402
 from utils import interpolation, results  # noqa: E402
 from utils.grid import Grid  # noqa: E402
 
-# Compares the reconstruction with the reference: B at the stations (results/stations.npz) and the difference in
-# the ground, printed as a table. Run it from this folder after reference/ and reconstruction/.
+# Compares the reconstruction with the reference: B at the stations (results/stations.npz), the difference in
+# the ground and div B in the ground, printed as tables. Run it from this folder after reference/ and reconstruction/.
 
 
 def relative_difference(values: np.ndarray, reference_values: np.ndarray) -> float:
@@ -50,6 +50,30 @@ def ground_values(
     normal = fields[:, 2, x_nodes, y_nodes, first_z_node : last_normal + 1]
     return np.concatenate(
         [tangential.reshape(len(fields), -1), normal.reshape(len(fields), -1)], axis=1
+    )
+
+
+def divergence_in_ground(
+    magnetic_fields: np.ndarray,
+    ground_surface_z_index: int,
+    grid: Grid,
+) -> np.ndarray:
+    """Discrete div B times the cell size on the cells of the ground (between the node layers k and
+    k + 1, k + 1 <= k_g) inside the physical domain, shape (times, cells along x, y, z).
+
+    The cell between the nodes i, i + 1, j, j + 1, k, k + 1 has B_x[i], B_x[i + 1] on its x faces,
+    B_y[j], B_y[j + 1] on its y faces and B_z[k], B_z[k + 1] on its z faces. The Yee update keeps
+    div B = 0 up to round-off.
+    """
+    x_nodes, y_nodes, _ = grid.domain_nodes
+    z_nodes = slice(grid.domain_start[2], ground_surface_z_index + 1)
+    Bx, By, Bz = (
+        magnetic_fields[:, component, x_nodes, y_nodes, z_nodes] for component in range(3)
+    )
+    return (
+        (Bx[:, 1:, :-1, :-1] - Bx[:, :-1, :-1, :-1])
+        + (By[:, :-1, 1:, :-1] - By[:, :-1, :-1, :-1])
+        + (Bz[:, :-1, :-1, 1:] - Bz[:, :-1, :-1, :-1])
     )
 
 
@@ -156,4 +180,21 @@ if __name__ == "__main__":
         print(
             f"{measurement_time:10.3f}  "
             + " ".join(f"{difference:8.1e}" for difference in time_differences)
+        )
+
+    print(
+        "\ndiv B in the ground (z <= 0): |div B| cell size / |B|, round-off for the Yee update\n"
+        "  time (s)  reference  reconstruction"
+    )
+    relative_divergences = [
+        norms_per_time(divergence_in_ground(fields["B"], ground_surface_z_index, ground_grid))
+        / norms_per_time(ground_values(fields["B"], ground_surface_z_index, "B", ground_grid))
+        for fields in (reference_fields, reconstructed_fields)
+    ]
+    for measurement_time, *time_divergences in zip(
+        main_reference.measurement_times, *relative_divergences
+    ):
+        print(
+            f"{measurement_time:10.3f}  "
+            + " ".join(f"{divergence:9.1e}" for divergence in time_divergences)
         )

@@ -40,6 +40,8 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # reconstruction; each with its own linear colour scale and arrow length, white arrows along B, stations as white crosses.
 # Tabs "Comparison E" (|E| at z = -10 km) and "Comparison B" (|B| at z = -5 km), one cell below the surface, in the ground: the physical domain seen from above, reference (left),
 # reconstructed (middle), the difference of the two (right). Each with its own linear colour scale.
+# Tab "div B": |div B| (nT/km) on the cells of the ground in the physical domain, the reference (left) and the reconstruction (right), one log scale for both
+# (one decade per colour, the highest decade holds the largest value), vertical axis stretched. The Yee update keeps div B at round-off.
 # Tab "Conductivity padding": the ground with the PML, from the bottom of the grid up to the surface plane (z = 0), the south-west quarter (x and y below the projection center)
 # cut away to show the inside, coloured by sigma (x and y edges, log scale in 10 bins, vertical axis stretched). The x and y edges on the surface plane have the mean of the top layer and the air.
 # The black lines mark where the PML starts, the padding is what lies outside them. The air (sigma = 0) is not drawn.
@@ -59,6 +61,7 @@ color_bin_count = 10
 title_size = 40  # km, height of the titles of the views seen from above
 scalar_bar_room = 250  # km, free space on the right of a view with a scalar bar
 current_arrow_stride = 5  # nodes between two arrows of a current or of a Green's function
+div_b_vertical_stretch = 4  # the ground is 60 km thick and 600 km wide
 
 
 def make_labels(
@@ -183,6 +186,8 @@ file_names = {
     "reconstructed_B": "reconstructed_B.pvd",
     "difference_E": "difference_E.pvd",
     "difference_B": "difference_B.pvd",
+    "reference_div_B": "reference_div_B.pvd",
+    "reconstructed_div_B": "reconstructed_div_B.pvd",
     "reference_boundary": "reference_boundary.pvd",
     "reconstructed_boundary": "reconstructed_boundary.pvd",
     "stations": "stations.vtp",
@@ -200,7 +205,7 @@ sources, displays, _ = paraview_scene.open_sources(
     view,
     folder,
     file_names,
-    hidden_names=[name for name in file_names if name.startswith(("reconstructed_", "difference_", "reference_boundary"))] + ["primal_grid", "dual_grid", "reference_current", "stations"],
+    hidden_names=[name for name in file_names if name.startswith(("reconstructed_", "difference_", "reference_boundary"))] + ["primal_grid", "dual_grid", "reference_current", "stations", "reference_div_B"],
 )
 measurement_times = list(sources["reference_B"].TimestepValues)
 largest_current_per_time = []
@@ -367,6 +372,44 @@ for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -do
         show_white(sources["physical_domain_box"], comparison_view).LineWidth = 2
         add_title(comparison_view, f"{field}_{title}_title", f"{field}, {title}", physical_bounds)
         look_from_above(comparison_view, physical_bounds, scalar_bar_room, panel_aspect_ratio=0.6)
+
+div_b_names = ["reference_div_B", "reconstructed_div_B"]
+div_b_values = {}
+for name in div_b_names:
+    sources[name].UpdatePipeline(peak_time)
+    div_b_values[name] = vtk_to_numpy(servermanager.Fetch(sources[name]).GetPointData().GetArray("abs_div_B"))
+top_div_b_decade = np.ceil(np.log10(np.max([values.max() for values in div_b_values.values()])))
+div_b_range = [10 ** (top_div_b_decade - color_bin_count), 10 ** top_div_b_decade]  # one decade per colour
+div_b_layout = CreateLayout("div B")
+div_b_layout.SplitHorizontal(0, 0.5)
+div_b_views = []
+for cell, name in enumerate(div_b_names, start=1):
+    div_b_view = CreateView("RenderView")
+    AssignViewToLayout(view=div_b_view, layout=div_b_layout, hint=cell)
+    div_b_display = Show(sources[name], div_b_view)
+    div_b_display.Representation = "Surface"
+    ColorBy(div_b_display, ("POINTS", "abs_div_B"))
+    div_b_display.Ambient, div_b_display.Diffuse = 1.0, 0.0
+    div_b_display.Scale = [1, 1, div_b_vertical_stretch]
+    div_b_view.AxesGrid.DataScale = [1, 1, div_b_vertical_stretch]
+    div_b_title = Text(registrationName=f"{name}_title", Text=f"{name.replace('_div_B', '')}, z stretched {div_b_vertical_stretch} times")
+    div_b_title_display = Show(div_b_title, div_b_view)
+    div_b_title_display.WindowLocation = "Upper Left Corner"
+    div_b_title_display.FontSize = 14
+    paraview_scene.label_axes(div_b_view)
+    div_b_views.append(div_b_view)
+# the colour map is shared: set it once, after the ColorBy of both views (ColorBy rescales it); its bar in the right view
+div_b_display.SetScalarBarVisibility(div_b_view, True)
+div_b_bar = paraview_scene.set_color_scale(div_b_view, "abs_div_B", "|div B| (nT/km)", div_b_range, log_scale=True, bin_count=color_bin_count)
+div_b_bar.ScalarBarLength = 0.4
+div_b_bar.WindowLocation = "Lower Right Corner"
+div_b_bar.TitleFontSize = 16
+div_b_bar.LabelFontSize = 14
+div_b_bounds = sources["reconstructed_div_B"].GetDataInformation().GetBounds()
+for div_b_view in div_b_views:
+    paraview_scene.set_camera(div_b_view, [(div_b_bounds[0] + div_b_bounds[1]) / 2, (div_b_bounds[2] + div_b_bounds[3]) / 2, 0], [-2500, -4800, 3200])
+    focal_point = np.array(div_b_view.CameraFocalPoint)
+    div_b_view.CameraPosition = list(focal_point + 1.4 * (np.array(div_b_view.CameraPosition) - focal_point))  # room for the scalar bar
 
 padding_view = CreateView("RenderView")
 AssignViewToLayout(view=padding_view, layout=CreateLayout("Conductivity padding"), hint=0)
