@@ -167,6 +167,7 @@ if __name__ == "__main__":
         os.makedirs(f"results/{run_name}", exist_ok=True)
         print(run_name, flush=True)
 
+        initial_condition = None  # E = H = 0 at t = 0, hardcoded in src
         simulation = solver.create_simulation(
             vacuum_permeability=vacuum_permeability,
             vacuum_permittivity=vacuum_permittivity,
@@ -186,6 +187,7 @@ if __name__ == "__main__":
             is_in_source_region=is_in_source_region,
             coordinate_origin_node=(domain.node_index(domain.pml_width),) * 3,
             add_sources_hook=None,
+            initial_condition=initial_condition,
         )
 
         for first_step_idx in range(0, step_count, steps_between_output_saves):

@@ -333,6 +333,7 @@ if __name__ == "__main__":
         flush=True,
     )
 
+    initial_condition = None  # E = H = 0 at t = 0, hardcoded in src
     simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
@@ -350,6 +351,7 @@ if __name__ == "__main__":
         #
         source_current=None,  # the boundary data drive the fields
         add_sources_hook=None,
+        initial_condition=initial_condition,
     )
 
     for first_step_idx in range(0, step_count, steps_between_output_saves):

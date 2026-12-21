@@ -53,6 +53,8 @@ def create_simulation(
     is_in_source_region: Callable[[np.ndarray], np.ndarray] | None = None,
     coordinate_origin_node: tuple[int, int, int] | None = None,
     add_sources_hook: Callable[[Any, int], None] | None = None,
+    # E, H and the PML memory start at zero: hardcoded in src/simulation.cuh, allocate_zeros_on_device
+    initial_condition: None = None,
 ) -> Simulation:
     """Simulation at step 0: E^0 = 0, H^{1/2} after the first update of H.
 
@@ -86,7 +88,15 @@ def create_simulation(
     PML profile: sigma and kappa grow as depth^pml_grading_order up to
     sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 grid.cell_size) and
     pml_kappa_max; alpha as depth^pml_alpha_grading_order up to pml_alpha_max (S/m).
+
+    Initial conditions: E = H = 0 and all the PML memory = 0 at t = 0. This is hardcoded in
+    src/simulation.cuh (allocate_zeros_on_device), there is no way to set another initial
+    state. initial_condition is only a reminder of this: it must be None.
     """
+    if initial_condition is not None:
+        raise NotImplementedError(
+            "initial_condition: the initial fields are hardcoded to zero in src/simulation.cuh"
+        )
     pmc_faces = [
         name
         for name in fdtd.face_names

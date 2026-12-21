@@ -73,6 +73,7 @@ if __name__ == "__main__":
 
     boundary_condition_data_per_face = {}  # no PMC, only PML
 
+    initial_condition = None  # E = H = 0 at t = 0, hardcoded in src
     simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
         vacuum_permittivity=vacuum_permittivity,
@@ -92,6 +93,7 @@ if __name__ == "__main__":
         is_in_source_region=is_in_source_region,
         coordinate_origin_node=grid.domain_start,
         add_sources_hook=None,
+        initial_condition=initial_condition,
     )
 
     for first_step_idx in range(0, step_count, steps_between_output_saves):

@@ -220,6 +220,7 @@ if __name__ == "__main__":
         )
     }
 
+    initial_condition = None  # E = H = 0 at t = 0, hardcoded in src
     print("boundary condition run: B_x, B_y from the stations", flush=True)
     simulation = solver.create_simulation(
         vacuum_permeability=vacuum_permeability,
@@ -238,6 +239,7 @@ if __name__ == "__main__":
         #
         source_current=None,  # the boundary data drive the fields
         add_sources_hook=None,
+        initial_condition=initial_condition,
     )
 
     # from t_- to t = 0: the ramp of the boundary data, no output
