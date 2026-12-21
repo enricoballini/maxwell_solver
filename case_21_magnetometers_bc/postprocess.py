@@ -58,7 +58,7 @@ spacing_km = (cell_km, cell_km, cell_km)
 domain_start = domain_reference.reference_grid.domain_start
 ground_surface_z_index = domain_start[2] + ground_conductivity.shape[2]
 current_sheet_z_index = ground_surface_z_index + round(
-    main_reference.sheet_height / domain_reference.cell_size
+    main_reference.current_sheet_z / domain_reference.cell_size
 )
 domain_shape = domain_reference.reference_grid.domain_shape
 extended_shape = domain_reference.reference_grid.shape

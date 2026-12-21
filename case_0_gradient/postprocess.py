@@ -172,9 +172,10 @@ def write_paraview_files() -> None:
         },
     )
 
-    first_current_x, last_current_x, current_y, _, current_z, _ = main.current_indices
-    line_nodes = np.arange(first_current_x, last_current_x + 1)
-    line_points = position_km(line_nodes, current_y, current_z)
+    line_nodes_x = np.arange(main.line_start_x, main.line_end_x, domain.cell_size)
+    line_points = (
+        np.stack(np.broadcast_arrays(line_nodes_x, main.line_y, main.line_z), axis=-1) / 1e3
+    )
 
     time_steps = {"Ex": [], "Ey": [], "line_current": []}
     for n, E_file_name in enumerate(E_file_names):

@@ -32,7 +32,7 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 # reference current: a sheet at the height z0
-sheet_height = 100_000  # m above the ground, z0
+current_sheet_z = 100_000  # m above the ground, z0
 spline_count_x = 3  # cubic B-splines, zero on the outer faces of the grid
 spline_count_y = 3
 reference_current = 100e3  # A
@@ -66,8 +66,10 @@ projection_scale_factor = 1  # length factor at the center
 ground_surface_z_index = (
     domain_reference.reference_grid.domain_start[2] + ground_layer_count
 )  # k_g
-current_sheet_z_index = ground_surface_z_index + round(
-    sheet_height / domain_reference.cell_size
+# coordinates of the sources: x, y from the low faces of the domain, z from the ground surface
+coordinate_origin_node = (
+    *domain_reference.reference_grid.domain_start[:2],
+    ground_surface_z_index,
 )
 
 
@@ -233,20 +235,34 @@ def source_current(position: np.ndarray, time: float) -> np.ndarray:
     """Return the current density J (A/m^2) of the sheet at time (s).
 
     position has shape (3, ...), the coordinates (x, y, z) in m. The
-    result has shape (3, ...). J is zero away from the sheet and its
-    z component is zero.
+    result has shape (3, ...), its z component is zero. Used where
+    is_in_source_region is true.
     """
     x, y, z = position
     cell_size = domain_reference.cell_size
-    cell_i, cell_j = (np.floor(axis / cell_size).astype(int) for axis in (x, y))
-    is_on_sheet = np.abs(z - current_sheet_z_index * cell_size) < cell_size / 2
+    cell_i, cell_j = (
+        np.floor(axis / cell_size).astype(int) + origin_index
+        for axis, origin_index in zip((x, y), coordinate_origin_node)
+    )
 
     amplitudes = compute_reference_amplitudes(time)
     current_density = np.zeros((3, *position.shape[1:]))
     for component, shape_current in enumerate(shape_currents):
         sheet_current = np.tensordot(amplitudes, shape_current, 1)
-        current_density[component] = sheet_current[cell_i, cell_j] * is_on_sheet
+        current_density[component] = sheet_current[cell_i, cell_j]
     return current_density
+
+
+def is_in_source_region(position: np.ndarray) -> np.ndarray:
+    """True where position (x, y, z) in m is on the plane of J_x, J_y nodes nearest to z = current_sheet_z.
+    This function is separate from source_current for computational efficiency: the solver does not evaluate the current where it is zero."""
+    z = position[2]
+    cell_size = domain_reference.cell_size
+    sheet_plane_z = np.round(current_sheet_z / cell_size) * cell_size
+    on_plane_tolerance = (
+        cell_size / 4
+    )  # nodes are on the plane or at least half a cell away
+    return np.abs(z - sheet_plane_z) < on_plane_tolerance
 
 
 def choose_station_nodes(
@@ -328,14 +344,8 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
         source_current=source_current,
-        source_box_indices=[
-            0,
-            grid.shape[0] - 1,
-            0,
-            grid.shape[1] - 1,
-            current_sheet_z_index,
-            current_sheet_z_index,
-        ],
+        is_in_source_region=is_in_source_region,
+        coordinate_origin_node=coordinate_origin_node,
         add_sources_hook=None,
     )
 

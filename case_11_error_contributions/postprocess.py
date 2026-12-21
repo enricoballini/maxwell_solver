@@ -25,7 +25,9 @@ def reference_solution(
     time: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
-    height = np.broadcast_to(z - main.sheet_z, np.broadcast(x, y, z).shape)
+    height = np.broadcast_to(
+        z - (domain.pml_width + main.sheet_z), np.broadcast(x, y, z).shape
+    )
     permittivity = main.relative_permittivity[0] * main.vacuum_permittivity
     wave_speed = 1 / np.sqrt(main.vacuum_permeability * permittivity)
     damping_rate = main.conductivity / (2 * permittivity)

@@ -26,8 +26,9 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 # current sheet along x, on all J_x nodes of one z plane, PML included
+# coordinates of the sources: from the low corner of the domain, between the PML layers
 peak_sheet_current = 1  # A/m, reached at run_time
-sheet_z = domain.pml_width + 0.3 * domain.domain_z_length  # m, on J_x nodes
+sheet_z = 0.3 * domain.domain_z_length  # m, on J_x nodes
 
 # uniform medium; charge relaxation time tau = eps0 / sigma
 relative_permittivity = (1, 1, 1)
@@ -36,9 +37,9 @@ relaxation_time = vacuum_permittivity / conductivity  # s
 
 # phi: bump in the middle of the domain, zero on the PML
 bump_center = (
-    domain.pml_width + domain.domain_x_length / 2,
-    domain.pml_width + domain.domain_y_length / 2,
-    domain.pml_width + domain.domain_z_length / 2,
+    domain.domain_x_length / 2,
+    domain.domain_y_length / 2,
+    domain.domain_z_length / 2,
 )  # m
 bump_radius = 30_000  # m
 peak_potential_gradient = 1e4  # V/m
@@ -47,6 +48,24 @@ peak_potential_gradient = 1e4  # V/m
 # source current
 def sheet_current(time: float) -> float:
     return peak_sheet_current * (np.maximum(time, 0) / run_time) ** 3  # A/m
+
+
+def is_in_sheet_plane(position: np.ndarray) -> np.ndarray:
+    """True where position (x, y, z) in m is on the plane of J_x nodes nearest to z = sheet_z."""
+    z = position[2]
+    cell_size = domain.cell_size
+    sheet_plane_z = np.round(sheet_z / cell_size) * cell_size
+    on_plane_tolerance = cell_size / 4  # nodes are on the plane or at least half a cell away
+    return np.abs(z - sheet_plane_z) < on_plane_tolerance
+
+
+def is_in_sheet_plane_or_bump(position: np.ndarray) -> np.ndarray:
+    """True where position (x, y, z) in m is on the sheet plane or within a cell of the bump, where grad_h phi is not zero."""
+    x, y, z = position
+    distance = np.sqrt(
+        (x - bump_center[0]) ** 2 + (y - bump_center[1]) ** 2 + (z - bump_center[2]) ** 2
+    )
+    return is_in_sheet_plane(position) | (distance < bump_radius + domain.cell_size)
 
 
 def source_current_run_1(position: np.ndarray, time: float) -> np.ndarray:
@@ -141,9 +160,9 @@ if __name__ == "__main__":
 
     boundary_condition_data_per_face = {}  # no PMC, only PML
 
-    for run_name, source_current in [
-        ("run_1", source_current_run_1),
-        ("run_2", source_current_run_2),
+    for run_name, source_current, is_in_source_region in [
+        ("run_1", source_current_run_1, is_in_sheet_plane),
+        ("run_2", source_current_run_2, is_in_sheet_plane_or_bump),
     ]:
         os.makedirs(f"results/{run_name}", exist_ok=True)
         print(run_name, flush=True)
@@ -164,6 +183,8 @@ if __name__ == "__main__":
             pml_sigma_max_factor=pml_sigma_max_factor,
             #
             source_current=source_current,
+            is_in_source_region=is_in_source_region,
+            coordinate_origin_node=(domain.node_index(domain.pml_width),) * 3,
             add_sources_hook=None,
         )
 

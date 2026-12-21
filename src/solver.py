@@ -23,7 +23,8 @@ class Simulation:
     ]
     source_current: Callable[[np.ndarray, float], np.ndarray] | None
     source_node_positions: np.ndarray | None
-    source_first_node: tuple[int, int, int]
+    source_node_is_in_region: np.ndarray | None
+    source_first_node: tuple[int, int, int] | None
     add_sources_hook: Callable[[Any, int], None] | None
     step_idx: int = (
         0  # the simulation is at t_n, n = step_idx; advance_n_timestep changes it
@@ -49,7 +50,8 @@ def create_simulation(
     pml_sigma_max_factor: float,
     #
     source_current: Callable[[np.ndarray, float], np.ndarray] | None = None,
-    source_box_indices: list[int] | None = None,
+    is_in_source_region: Callable[[np.ndarray], np.ndarray] | None = None,
+    coordinate_origin_node: tuple[int, int, int] | None = None,
     add_sources_hook: Callable[[Any, int], None] | None = None,
 ) -> Simulation:
     """Simulation at step 0: E^0 = 0, H^{1/2} after the first update of H.
@@ -58,14 +60,18 @@ def create_simulation(
     advance_n_timestep(simulation, n) does the next n steps and returns the fields at the new
     step; call delete_simulation at the end.
 
-    Sources, both optional, added after the E update of each step:
+    Sources, source_current, is_in_source_region and coordinate_origin_node given together or not
+    at all, added after the E update of each step:
+    coordinate_origin_node = (i, j, k): the grid node at the position (0, 0, 0) of the two functions
+    below, so that their positions do not depend on the boundary layers or on the cell size.
     source_current(position, time) -> J (A/m^2), as one would write it on paper. position
-    (m, from the grid node (0, 0, 0)) is an array (3, ...) with x, y, z along its first axis;
+    (m, from coordinate_origin_node) is an array (3, ...) with x, y, z along its first axis;
     J is an array (3, ...), its components along x, y, z at those points. It is evaluated at
     all the nodes of each component at time (n + 1/2) time_step: J^{n+1/2}.
-    source_box_indices = [i0, i1, j0, j1, k0, k1], first and last node along x, y, z: source_current
-    is evaluated only at these nodes and is zero elsewhere, much faster for a source on few nodes.
-    None: the whole grid.
+    is_in_source_region(position) -> array of booleans with the shape of position[0], True where the
+    source acts (position as for source_current). J is zero outside the region. The solver finds
+    the box around the region once and evaluates source_current only there, much faster for a
+    source on few nodes.
     add_sources_hook(simulation.gpu_solver_pointer, n) adds J^{n+1/2} by itself, with fdtd.add_current_density;
     see utils/sources.py.
 
@@ -108,10 +114,25 @@ def create_simulation(
     ):
         fdtd.set_conductivity(gpu_solver_pointer, axis, axis_conductivity)
         fdtd.set_relative_permittivity(gpu_solver_pointer, axis, axis_relative_permittivity)
-    if source_box_indices is None:
-        source_box_indices = [
-            index for node_count in grid.shape for index in (0, node_count - 1)
-        ]
+    source_arguments_given = [
+        argument is not None
+        for argument in (source_current, is_in_source_region, coordinate_origin_node)
+    ]
+    if any(source_arguments_given) and not all(source_arguments_given):
+        raise ValueError(
+            "source_current, is_in_source_region and coordinate_origin_node are given together or not at all"
+        )
+    source_node_positions = None
+    source_node_is_in_region = None
+    source_first_node = None
+    if is_in_source_region is not None:
+        source_box_indices, source_node_is_in_region = find_source_region_box(
+            is_in_source_region, grid, coordinate_origin_node
+        )
+        source_node_positions = create_source_node_positions(
+            grid.cell_size, source_box_indices, coordinate_origin_node
+        )
+        source_first_node = tuple(source_box_indices[::2])
     fdtd.prepare_time_stepping(gpu_solver_pointer)
     fdtd.update_magnetic_field(gpu_solver_pointer)  # H^{1/2}
     update_bc_magnetic_field(gpu_solver_pointer, boundary_condition_data_per_face, 0)
@@ -121,12 +142,9 @@ def create_simulation(
         vacuum_permeability=vacuum_permeability,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
         source_current=source_current,
-        source_node_positions=(
-            None
-            if source_current is None
-            else create_source_node_positions(grid.cell_size, source_box_indices)
-        ),
-        source_first_node=tuple(source_box_indices[::2]),
+        source_node_positions=source_node_positions,
+        source_node_is_in_region=source_node_is_in_region,
+        source_first_node=source_first_node,
         add_sources_hook=add_sources_hook,
     )
 
@@ -165,8 +183,53 @@ def delete_simulation(simulation: Simulation):
     fdtd.delete_simulation(simulation.gpu_solver_pointer)
 
 
-def create_source_node_positions(cell_size: float, box_indices: list[int]) -> np.ndarray:
-    """Positions (m) of the nodes of J_x, J_y, J_z in the box: array (component, axis, i, j, k).
+def find_source_region_box(
+    is_in_source_region: Callable[[np.ndarray], np.ndarray],
+    grid: Grid,
+    coordinate_origin_node: tuple[int, int, int],
+) -> tuple[list[int], np.ndarray]:
+    """Box [i0, i1, j0, j1, k0, k1] around the nodes of J_x, J_y, J_z in the source region.
+
+    Also returns where the region is true in the box: array of booleans (component, i, j, k).
+    """
+    whole_grid_indices = [
+        index for node_count in grid.shape for index in (0, node_count - 1)
+    ]
+    is_in_region = []
+    for component in range(3):
+        node_positions = create_component_node_positions(
+            grid.cell_size, whole_grid_indices, component, coordinate_origin_node
+        )
+        component_is_in_region = np.asarray(is_in_source_region(node_positions), dtype=bool)
+        if component_is_in_region.shape != node_positions.shape[1:]:
+            raise ValueError(
+                f"is_in_source_region returns shape {component_is_in_region.shape}, "
+                f"expected {node_positions.shape[1:]}"
+            )
+        is_in_region.append(component_is_in_region)
+    is_in_region = np.array(is_in_region)
+    region_nodes = np.nonzero(is_in_region.any(axis=0))
+    if region_nodes[0].size == 0:
+        raise ValueError("is_in_source_region contains no node of J")
+    box_indices = [
+        int(index)
+        for node_indices in region_nodes
+        for index in (node_indices.min(), node_indices.max())
+    ]
+    box = tuple(
+        slice(first_index, last_index + 1)
+        for first_index, last_index in zip(box_indices[::2], box_indices[1::2])
+    )
+    return box_indices, is_in_region[(slice(None), *box)]
+
+
+def create_component_node_positions(
+    cell_size: float,
+    box_indices: list[int],
+    component: int,
+    coordinate_origin_node: tuple[int, int, int],
+) -> np.ndarray:
+    """Positions (m) from coordinate_origin_node of the nodes of J_x, J_y or J_z (component 0, 1, 2) in the box: array (axis, i, j, k).
 
     J_x lives half a cell from the node along x, J_y along y, J_z along z.
     """
@@ -174,16 +237,32 @@ def create_source_node_positions(cell_size: float, box_indices: list[int]) -> np
         np.arange(first_index, last_index + 1)
         for first_index, last_index in zip(box_indices[::2], box_indices[1::2])
     ]
+    component_shifts = 0.5 * np.eye(3)[component]
+    return np.array(
+        np.meshgrid(
+            *[
+                cell_size * (indices + shift - origin_index)
+                for indices, shift, origin_index in zip(
+                    node_indices, component_shifts, coordinate_origin_node
+                )
+            ],
+            indexing="ij",
+        )
+    )
+
+
+def create_source_node_positions(
+    cell_size: float,
+    box_indices: list[int],
+    coordinate_origin_node: tuple[int, int, int],
+) -> np.ndarray:
+    """Positions (m) from coordinate_origin_node of the nodes of J_x, J_y, J_z in the box: array (component, axis, i, j, k)."""
     return np.array(
         [
-            np.meshgrid(
-                *[
-                    cell_size * (indices + shift)
-                    for indices, shift in zip(node_indices, component_shifts)
-                ],
-                indexing="ij",
+            create_component_node_positions(
+                cell_size, box_indices, component, coordinate_origin_node
             )
-            for component_shifts in 0.5 * np.eye(3)
+            for component in range(3)
         ]
     )
 
@@ -192,7 +271,11 @@ def add_source_current(simulation: Simulation, step: int):
     """Adds J^{n+1/2} = source_current(position, (n + 1/2) time_step), n = step."""
     time = (step + 0.5) * simulation.time_step
     for component, position in enumerate(simulation.source_node_positions):
-        current_density = simulation.source_current(position, time)[component]
+        current_density = np.where(
+            simulation.source_node_is_in_region[component],
+            simulation.source_current(position, time)[component],
+            0.0,
+        )
         if current_density.any():
             fdtd.add_current_density(
                 simulation.gpu_solver_pointer,

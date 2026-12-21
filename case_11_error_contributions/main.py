@@ -30,10 +30,9 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 # current sheet along x, on all J_x nodes of one z plane, PML included
+# coordinates of the sources: from the low corner of the domain, between the PML layers of refinement 1
 peak_sheet_current = 1  # A/m, reached at run_time
-sheet_z = (
-    domain.pml_width + domain.domain_z_length / 2
-)  # m, on J_x nodes at every refinement
+sheet_z = domain.domain_z_length / 2  # m, on J_x nodes at every refinement
 
 # uniform medium
 relative_permittivity = (1, 1, 1)
@@ -55,15 +54,30 @@ def make_source_current(cell_size: float) -> Callable[[np.ndarray, float], np.nd
     """source_current(position, time) on the grid with this cell size."""
 
     def source_current(position: np.ndarray, time: float) -> np.ndarray:
-        """J (A/m^2) at position (x, y, z) and time: the sheet as its mean over a dual face of height cell_size."""
-        x, y, z = position
+        """J (A/m^2) at position (x, y, z) and time: the sheet as its mean over a dual face of height cell_size.
+
+        Used where is_in_source_region is true.
+        """
         current_density = np.zeros((3, *position.shape[1:]))
-        current_density[0] = (
-            sheet_current(time) / cell_size * (np.abs(z - sheet_z) < cell_size / 2)
-        )
+        current_density[0] = sheet_current(time) / cell_size
         return current_density
 
     return source_current
+
+
+def make_is_in_source_region(
+    cell_size: float,
+) -> Callable[[np.ndarray], np.ndarray]:
+    """is_in_source_region(position) on the grid with this cell size."""
+
+    def is_in_source_region(position: np.ndarray) -> np.ndarray:
+        """True where position (x, y, z) in m is on the plane of J_x nodes nearest to z = sheet_z."""
+        z = position[2]
+        sheet_plane_z = np.round(sheet_z / cell_size) * cell_size
+        on_plane_tolerance = cell_size / 4  # nodes are on the plane or at least half a cell away
+        return np.abs(z - sheet_plane_z) < on_plane_tolerance
+
+    return is_in_source_region
 
 
 # output
@@ -115,7 +129,6 @@ if __name__ == "__main__":
         )
 
         check_inputs(grid.cell_size, refined_time_step)
-        sheet_node = domain.node_index(sheet_z, space_refinement)
 
         boundary_condition_data_per_face = {}  # no PMC, only PML
 
@@ -135,7 +148,8 @@ if __name__ == "__main__":
             pml_sigma_max_factor=pml_sigma_max_factor,
             #
             source_current=make_source_current(grid.cell_size),
-            source_box_indices=[0, grid.shape[0] - 1, 0, grid.shape[1] - 1, sheet_node, sheet_node],
+            is_in_source_region=make_is_in_source_region(grid.cell_size),
+            coordinate_origin_node=(domain.node_index(domain.pml_width, space_refinement),) * 3,
             add_sources_hook=None,
         )
 

@@ -27,15 +27,12 @@ pml_alpha_grading_order = 1
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
-# line current along x: first and last node along x, y, z
-current_indices = [
-    0,
-    domain.grid.shape[0] - 2,
-    139,
-    139,
-    26,
-    26,
-]  # i0, i1, j0, j1, k0, k1
+# coordinates (m) of the sources: x, y from the low faces of the domain, z from the ground surface
+# line current along x
+line_start_x = -100_000  # m, the low face of the grid
+line_end_x = 2_390_000  # m, the high face of the grid
+line_y = 1_290_000  # m
+line_z = 100_000  # m above the ground
 
 # ground
 soil_labels_file = "data/250x280gem.h5"
@@ -93,20 +90,26 @@ def line_current(time: float | np.ndarray) -> float | np.ndarray:
     )
 
 
-def source_current(position: np.ndarray, time: float) -> np.ndarray:
-    """J (A/m^2) at position (x, y, z) and time: the line current along x on the nodes current_indices."""
+def is_in_source_region(position: np.ndarray) -> np.ndarray:
+    """True where position (x, y, z) in m is on the J_x nodes of the line current, the nodes nearest to (line_y, line_z)."""
     x, y, z = position
     cell_size = domain.cell_size
-    first_i, last_i, line_j, _, line_k, _ = current_indices
+    line_node_y = np.round(line_y / cell_size) * cell_size
+    line_node_z = np.round(line_z / cell_size) * cell_size
+    on_line_tolerance = cell_size / 4  # nodes are on the line or at least half a cell away
 
-    is_on_line = (
-        (x > first_i * cell_size)
-        & (x < (last_i + 1) * cell_size)
-        & (np.abs(y - line_j * cell_size) < cell_size / 2)
-        & (np.abs(z - line_k * cell_size) < cell_size / 2)
+    return (
+        (x >= line_start_x)
+        & (x < line_end_x)
+        & (np.abs(y - line_node_y) < on_line_tolerance)
+        & (np.abs(z - line_node_z) < on_line_tolerance)
     )
+
+
+def source_current(position: np.ndarray, time: float) -> np.ndarray:
+    """J (A/m^2) at position (x, y, z) and time: the line current along x, used where is_in_source_region is true."""
     current_density = np.zeros((3, *position.shape[1:]))
-    current_density[0] = line_current(time) / cell_size**2 * is_on_line
+    current_density[0] = line_current(time) / domain.cell_size**2
     return current_density
 
 
@@ -160,7 +163,8 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
         source_current=source_current,
-        source_box_indices=current_indices,
+        is_in_source_region=is_in_source_region,
+        coordinate_origin_node=(*grid.domain_start[:2], ground_conductivity.shape[2]),
         add_sources_hook=None,
     )
 

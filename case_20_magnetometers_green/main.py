@@ -63,6 +63,8 @@ projection_scale_factor = 1  # length factor at the center
 
 surface_index = domain.grid.domain_start[2] + ground_layer_count
 sheet_node = surface_index + round(sheet_height / domain.cell_size)
+# coordinates of the sources: x, y from the low faces of the domain, z from the ground surface
+coordinate_origin_node = (*domain.grid.domain_start[:2], surface_index)
 
 
 def nearest_data_point_indices(
@@ -229,23 +231,34 @@ def make_source_current(
     """source_current(position, time) of the sheet with the stream function amplitudes (A) compute_amplitudes(time), one per shape."""
 
     def source_current(position: np.ndarray, time: float) -> np.ndarray:
-        """J (A/m^2) at position (x, y, z) and time: sum_a amplitudes[a] r_a on the plane of the sheet.
+        """J (A/m^2) at position (x, y, z) and time: sum_a amplitudes[a] r_a, used where is_in_source_region is true.
 
         shape_currents = (r_a on the Ex edges, r_a on the Ey edges), constant over each cell.
         """
         x, y, z = position
         cell_size = domain.cell_size
-        cell_i, cell_j = (np.floor(axis / cell_size).astype(int) for axis in (x, y))
-        is_on_sheet = np.abs(z - sheet_node * cell_size) < cell_size / 2
+        cell_i, cell_j = (
+            np.floor(axis / cell_size).astype(int) + origin_index
+            for axis, origin_index in zip((x, y), coordinate_origin_node)
+        )
 
         amplitudes = compute_amplitudes(time)
         current_density = np.zeros((3, *position.shape[1:]))
         for component, shape_current in enumerate(shape_currents):
             sheet_current = np.tensordot(amplitudes, shape_current, 1)
-            current_density[component] = sheet_current[cell_i, cell_j] * is_on_sheet
+            current_density[component] = sheet_current[cell_i, cell_j]
         return current_density
 
     return source_current
+
+
+def is_in_source_region(position: np.ndarray) -> np.ndarray:
+    """True where position (x, y, z) in m is on the plane of J_x, J_y nodes nearest to z = sheet_height."""
+    z = position[2]
+    cell_size = domain.cell_size
+    sheet_plane_z = np.round(sheet_height / cell_size) * cell_size
+    on_plane_tolerance = cell_size / 4  # nodes are on the plane or at least half a cell away
+    return np.abs(z - sheet_plane_z) < on_plane_tolerance
 
 
 def compute_reference_amplitudes(time: float) -> np.ndarray:
@@ -414,7 +427,8 @@ if __name__ == "__main__":
             pml_sigma_max_factor=pml_sigma_max_factor,
             #
             source_current=make_source_current(shape_currents, compute_amplitudes),
-            source_box_indices=[0, grid.shape[0] - 1, 0, grid.shape[1] - 1, sheet_node, sheet_node],
+            is_in_source_region=is_in_source_region,
+            coordinate_origin_node=coordinate_origin_node,
             add_sources_hook=None,
         )
 

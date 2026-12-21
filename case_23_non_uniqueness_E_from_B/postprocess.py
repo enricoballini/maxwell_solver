@@ -20,7 +20,7 @@ bin_count = 10
 snapshot_interval = 2
 
 # the plane x = main.bump_center[0] of the figures, and the physical domain of the distances
-slice_node_x = domain.node_index(main.bump_center[0])
+slice_node_x = domain.node_index(domain.pml_width + main.bump_center[0])
 physical_region = tuple(
     slice(
         domain.node_index(domain.pml_width),
@@ -65,7 +65,9 @@ def compute_distances() -> np.ndarray:
 def compute_potential_gradient_norm() -> float:
     """||grad_h phi||_{L^2} on the E edges of the physical domain."""
     edge_positions = solver.create_source_node_positions(
-        domain.cell_size, [index for n in domain.grid_shape for index in (0, n - 1)]
+        domain.cell_size,
+        [index for n in domain.grid_shape for index in (0, n - 1)],
+        (domain.node_index(domain.pml_width),) * 3,
     )
     return l2_norm(
         np.array(
@@ -192,7 +194,7 @@ def field_figure() -> None:
 
 
 def position_km(node_indices: np.ndarray | Sequence[float]) -> np.ndarray:
-    origin = [domain.pml_width, domain.pml_width, main.sheet_z]
+    origin = [domain.pml_width, domain.pml_width, domain.pml_width + main.sheet_z]
     return (np.asarray(node_indices) * domain.cell_size - origin) / 1e3
 
 
@@ -220,7 +222,7 @@ def grid_planes(is_dual: bool) -> tuple[list[np.ndarray], dict[str, list[float]]
     plane_nodes = [
         domain.grid_shape[0] // 2,
         domain.grid_shape[1] // 2,
-        domain.node_index(main.sheet_z),
+        domain.node_index(domain.pml_width + main.sheet_z),
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(plane_nodes):
@@ -289,7 +291,7 @@ def write_paraview_files() -> None:
         vtk_files.write_image_data(
             f"{folder}/{file_name}",
             sheet_values.shape[:3],
-            position_km([0.5, 0, domain.node_index(main.sheet_z)]),
+            position_km([0.5, 0, domain.node_index(domain.pml_width + main.sheet_z)]),
             spacing,
             {"K": sheet_values},
         )

@@ -1,5 +1,6 @@
 from pdb import set_trace as st
 
+import domain
 import main
 import matplotlib
 import matplotlib.pyplot as plt
@@ -25,7 +26,9 @@ for time_fraction, label, line_style in (
 ):
     time = time_fraction * main.run_time
     K_axes.plot(time * 1e3, main.sheet_current(time), "o", color="black", markersize=4)
-    electric, magnetic = postprocess.reference_solution(0, 0, main.sheet_z + height, time)
+    electric, magnetic = postprocess.reference_solution(
+        0, 0, domain.pml_width + main.sheet_z + height, time
+    )
     E_axes.plot(height / 1e3, electric[0], label=label, linestyle=line_style, color="tab:orange")
     B_axes.plot(height / 1e3, magnetic[1] * 1e9, label=label, linestyle=line_style, color="tab:blue")
 

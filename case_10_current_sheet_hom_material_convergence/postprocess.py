@@ -26,7 +26,9 @@ def reference_solution(
     time: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """E (V/m) and B (T) of the sheet in the unbounded medium, eq:sheet-exact of the notes."""
-    height = np.broadcast_to(z - main.sheet_z, np.broadcast(x, y, z).shape)
+    height = np.broadcast_to(
+        z - (domain.pml_width + main.sheet_z), np.broadcast(x, y, z).shape
+    )
     permittivity = main.relative_permittivity[0] * main.vacuum_permittivity
     wave_speed = 1 / np.sqrt(main.vacuum_permeability * permittivity)
     damping_rate = main.conductivity / (2 * permittivity)
@@ -266,7 +268,7 @@ def position_km(
     node_indices: np.ndarray | Sequence[float],
     space_refinement: int,
 ) -> np.ndarray:
-    origin = [domain.pml_width, domain.pml_width, main.sheet_z]
+    origin = [domain.pml_width, domain.pml_width, domain.pml_width + main.sheet_z]
     return (np.asarray(node_indices) * domain.cell_size / space_refinement - origin) / 1e3
 
 
@@ -378,7 +380,7 @@ def grid_planes(
     plane_nodes = [
         grid_shape[0] // 2,
         grid_shape[1] // 2,
-        domain.node_index(main.sheet_z, space_refinement),
+        domain.node_index(domain.pml_width + main.sheet_z, space_refinement),
     ]
     polylines, pml_tags = [], []
     for fixed_axis, plane_node in enumerate(plane_nodes):

@@ -32,24 +32,29 @@ def create_full_grid_conductivity(grid: Grid) -> np.ndarray:
     return np.full((3, *grid.shape), uniform_conductivity)
 
 
-# source current
+# coordinates of the sources: from the low corner of the domain
+domain_center = domain.cell_size * np.array(domain.grid.domain_shape) / 2  # m
+
+
+# source current: a Gaussian pulse along x through the domain center
+def is_in_source_region(position: np.ndarray) -> np.ndarray:
+    """True where position (x, y, z) in m is on the J_x nodes of the line along x through the domain center."""
+    _, y, z = position
+    cell_size = domain.cell_size
+    line_node_y, line_node_z = np.round(domain_center[1:] / cell_size) * cell_size
+    on_line_tolerance = cell_size / 4  # nodes are on the line or at least half a cell away
+    return (np.abs(y - line_node_y) < on_line_tolerance) & (
+        np.abs(z - line_node_z) < on_line_tolerance
+    )
+
+
 def source_current(position: np.ndarray, time: float) -> np.ndarray:
-    """J (A/m^2) at position (x, y, z) and time: a Gaussian pulse along x through the domain center."""
+    """J (A/m^2) at position (x, y, z) and time: the Gaussian pulse, used where is_in_source_region is true."""
     current_peak = 1.0
     current_peak_time = 0.5
-    x, y, z = position
-    cell_size = domain.cell_size
-    domain_center = cell_size * (
-        np.array(domain.grid.domain_start) + np.array(domain.grid.domain_shape) / 2
-    )
-    line_y, line_z = domain_center[1], domain_center[2]
-
     current = current_peak * np.exp(-((time - current_peak_time) ** 2))
-    is_on_line = (np.abs(y - line_y) < cell_size / 2) & (
-        np.abs(z - line_z) < cell_size / 2
-    )
     current_density = np.zeros((3, *position.shape[1:]))
-    current_density[0] = current / cell_size**2 * is_on_line
+    current_density[0] = current / domain.cell_size**2
     return current_density
 
 
@@ -84,6 +89,8 @@ if __name__ == "__main__":
         pml_sigma_max_factor=pml_sigma_max_factor,
         #
         source_current=source_current,
+        is_in_source_region=is_in_source_region,
+        coordinate_origin_node=grid.domain_start,
         add_sources_hook=None,
     )
 

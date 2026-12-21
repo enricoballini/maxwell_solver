@@ -180,7 +180,7 @@ first_saved_node = 0 if saved_with_pml else pml_size
 saved_nodes = tuple(slice(first_saved_node, first_saved_node + n) for n in saved_shape)
 in_pml = np.ones(extended_shape)
 in_pml[tuple(slice(pml_size, pml_size + n) for n in domain_shape)] = 0
-i0, i1, current_node_y, j1, k0, k1 = main.current_indices
+current_node_y = pml_size + round(main.line_y / domain.cell_size)
 
 for name, is_dual in [("primal_grid", False), ("dual_grid", True)]:
     polylines, cell_arrays = grid_planes(is_dual)
@@ -194,7 +194,8 @@ write_polylines("results/paraview/projection_center.vtp", [projection_center])
 graticule, graticule_degrees, graticule_latitude_flags = graticule_lines(cell_km * np.array(domain.grid.domain_shape[:2]))
 write_polylines("results/paraview/graticule.vtp", graticule, cell_arrays={"degrees": graticule_degrees, "latitude": graticule_latitude_flags})
 
-line_points = np.array([position_km(i, current_node_y, k0) for i in range(i0, i1 + 2)])
+line_nodes_x = np.arange(main.line_start_x, main.line_end_x + domain.cell_size, domain.cell_size)
+line_points = np.stack(np.broadcast_arrays(line_nodes_x, main.line_y, main.line_z), axis=-1) / 1e3
 
 conductivity = main.create_full_grid_conductivity(ground_conductivity, main.air_conductivity, domain.grid)
 write_image_data(
