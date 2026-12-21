@@ -233,7 +233,7 @@ curve_axes = all_axes[1, 0]
 curve_axes.loglog(frequency_shift_maxima, errors[0], "o-", markersize=2.5, color="tab:orange", label=r"$e_{\mathbf{E}}$")
 curve_axes.loglog(frequency_shift_maxima, errors[1], "s-", markersize=2.5, color="tab:blue", label=r"$e_{\mathbf{B}}$")
 curve_axes.axvline(pml_conductivity_at_face, color="k", linestyle=":", linewidth=0.8)
-curve_axes.text(pml_conductivity_at_face / 1.5, 3e-2, r"$\sigma_P(0)$", fontsize=6, ha="right")
+curve_axes.text(pml_conductivity_at_face / 1.5, 3e-2, r"$\beta(0)$", fontsize=6, ha="right")
 curve_axes.set_xlabel(r"$\alpha_{\max}$ (S/m)")
 curve_axes.set_xticks([1e-10, 1e-6, 1e-2])
 curve_axes.set_ylim(1e-3, 1e-1)
