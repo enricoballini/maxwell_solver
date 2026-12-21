@@ -48,10 +48,10 @@ def check_domain_lengths(domain_lengths, cell_size):
             )
 
 
-def check_alpha_max(alpha_max):
-    """Warns if alpha_max lies outside [1e-16, 1e-1]."""
-    if not 1e-16 <= alpha_max <= 1e-1:
-        warnings.warn(f"alpha_max = {alpha_max} is outside [1e-16, 1e-1]", stacklevel=2)
+def check_pml_alpha_max(pml_alpha_max):
+    """Warns if pml_alpha_max lies outside [1e-16, 1e-1]."""
+    if not 1e-16 <= pml_alpha_max <= 1e-1:
+        warnings.warn(f"pml_alpha_max = {pml_alpha_max} is outside [1e-16, 1e-1]", stacklevel=2)
 
 
 def check_time_step(

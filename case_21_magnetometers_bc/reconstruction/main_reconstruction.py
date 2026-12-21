@@ -27,7 +27,7 @@ step_count = 150_000
 print(f"\nfinal time = {time_step * step_count}")
 
 # boundary conditions: PML on five faces, as in the reference run
-alpha_max = 1e-8
+pml_alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
@@ -144,7 +144,7 @@ def choose_station_nodes(
 
 
 def check_inputs() -> None:
-    """Raise if the domain lengths, alpha_max or the time step are not valid."""
+    """Raise if the domain lengths, pml_alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (
             domain_reconstruction.domain_x_length,
@@ -153,7 +153,7 @@ def check_inputs() -> None:
         ),
         domain_reconstruction.cell_size,
     )
-    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_pml_alpha_max(pml_alpha_max)
     preprocess.check_time_step(
         time_step,
         domain_reconstruction.cell_size,
@@ -230,7 +230,7 @@ if __name__ == "__main__":
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
-        alpha_max=alpha_max,
+        pml_alpha_max=pml_alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,

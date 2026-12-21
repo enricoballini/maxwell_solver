@@ -89,7 +89,7 @@ def set_vacuum(gpu_solver_pointer, vacuum_permeability, vacuum_permittivity):
 def set_pml(
     gpu_solver_pointer,
     layer_count,
-    alpha_max,
+    pml_alpha_max,
     grading_order,
     alpha_grading_order,
     kappa_max,
@@ -98,7 +98,7 @@ def set_pml(
     _library.set_pml(
         gpu_solver_pointer,
         int(layer_count),
-        float(alpha_max),
+        float(pml_alpha_max),
         float(grading_order),
         float(alpha_grading_order),
         float(kappa_max),

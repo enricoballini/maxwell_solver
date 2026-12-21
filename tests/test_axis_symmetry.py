@@ -48,7 +48,7 @@ def run_line_current(current_axis):
         grid=cube_grid,
         time_step=time_step,
         boundary_condition_data_per_face={},
-        alpha_max=1e-8,
+        pml_alpha_max=1e-8,
         pml_grading_order=3,
         pml_alpha_grading_order=1,
         pml_kappa_max=1,

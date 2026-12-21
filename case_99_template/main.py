@@ -19,7 +19,7 @@ time_final = 1.0
 step_count = int(time_final / time_step)
 
 # PML
-alpha_max = 1e-8
+pml_alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
@@ -77,7 +77,7 @@ if __name__ == "__main__":
         grid=grid,
         time_step=time_step,
         boundary_condition_data_per_face=boundary_condition_data_per_face,
-        alpha_max=alpha_max,
+        pml_alpha_max=pml_alpha_max,
         pml_grading_order=pml_grading_order,
         pml_alpha_grading_order=pml_alpha_grading_order,
         pml_kappa_max=pml_kappa_max,

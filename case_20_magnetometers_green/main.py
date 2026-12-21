@@ -25,7 +25,7 @@ time_step = 0.99 * domain.cell_size / (np.sqrt(3) * speed_of_light)  # s
 step_count = 150_000  # half of the time window of case_3
 
 # PML
-alpha_max = 1e-8
+pml_alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
@@ -337,12 +337,12 @@ def invert_measurements(
 
 
 def check_inputs() -> None:
-    """Raise if the domain lengths, alpha_max or the time step are not valid."""
+    """Raise if the domain lengths, pml_alpha_max or the time step are not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         domain.cell_size,
     )
-    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_pml_alpha_max(pml_alpha_max)
     preprocess.check_time_step(
         time_step,
         domain.cell_size,
@@ -407,7 +407,7 @@ if __name__ == "__main__":
             grid=grid,
             time_step=time_step,
             boundary_condition_data_per_face=boundary_condition_data_per_face,
-            alpha_max=alpha_max,
+            pml_alpha_max=pml_alpha_max,
             pml_grading_order=pml_grading_order,
             pml_alpha_grading_order=pml_alpha_grading_order,
             pml_kappa_max=pml_kappa_max,

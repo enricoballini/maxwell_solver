@@ -30,7 +30,7 @@ step_count = 300_000
 
 # PML, graded like case_4: sigma cubic, alpha linear
 pml_size = 10  # cells on every side
-alpha_max = 1e-8
+pml_alpha_max = 1e-8
 pml_grading_order = 3
 pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
@@ -188,7 +188,7 @@ def create_scene() -> gprMax.Scene:
             alphascalingprofile="linear",
             alphascalingdirection="reverse",
             alphamin=0,
-            alphamax=alpha_max,
+            alphamax=pml_alpha_max,
             kappascalingprofile="constant",
             kappascalingdirection="forward",
             kappamin=1,

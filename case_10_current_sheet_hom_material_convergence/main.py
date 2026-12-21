@@ -23,7 +23,7 @@ step_count = int(np.ceil(run_time / (0.99 * time_step_max_for_stability)))
 time_step = run_time / step_count  # s
 
 # PML
-alpha_max = 1e-8
+pml_alpha_max = 1e-8
 pml_grading_order = 3
 pml_alpha_grading_order = 1
 pml_kappa_max = 1
@@ -79,12 +79,12 @@ def results_folder(space_refinement: int, time_refinement: int) -> str:
 
 
 def check_inputs(cell_size: float, simulation_time_step: float) -> None:
-    """Raise if the domain lengths, alpha_max or the time step are not valid for this cell size."""
+    """Raise if the domain lengths, pml_alpha_max or the time step are not valid for this cell size."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         cell_size,
     )
-    preprocess.check_alpha_max(alpha_max)
+    preprocess.check_pml_alpha_max(pml_alpha_max)
     preprocess.check_time_step(
         simulation_time_step,
         cell_size,
@@ -134,7 +134,7 @@ if __name__ == "__main__":
             grid=grid,
             time_step=refined_time_step,
             boundary_condition_data_per_face=boundary_condition_data_per_face,
-            alpha_max=alpha_max,
+            pml_alpha_max=pml_alpha_max,
             pml_grading_order=pml_grading_order,
             pml_alpha_grading_order=pml_alpha_grading_order,
             pml_kappa_max=pml_kappa_max,

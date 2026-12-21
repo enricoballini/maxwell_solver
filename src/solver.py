@@ -42,7 +42,7 @@ def create_simulation(
         str, Callable[[int], tuple[np.ndarray, np.ndarray]]
     ],
     #
-    alpha_max: float,
+    pml_alpha_max: float,
     pml_grading_order: float,
     pml_alpha_grading_order: float,
     pml_kappa_max: float,
@@ -79,7 +79,7 @@ def create_simulation(
 
     PML profile: sigma and kappa grow as depth^pml_grading_order up to
     sigma_max = pml_sigma_max_factor (pml_grading_order + 1) / (eta_0 grid.cell_size) and
-    pml_kappa_max; alpha as depth^pml_alpha_grading_order up to alpha_max (S/m).
+    pml_kappa_max; alpha as depth^pml_alpha_grading_order up to pml_alpha_max (S/m).
     """
     pmc_faces = [
         name
@@ -95,7 +95,7 @@ def create_simulation(
     fdtd.set_pml(
         gpu_solver_pointer,
         grid.pml_layer_count,
-        alpha_max,
+        pml_alpha_max,
         pml_grading_order,
         pml_alpha_grading_order,
         pml_kappa_max,

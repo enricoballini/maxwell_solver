@@ -31,7 +31,7 @@ fdtd.set_vacuum(gpu_solver_pointer, mu0, eps0)
 fdtd.set_pml(
     gpu_solver_pointer,
     layer_count=10,
-    alpha_max=1e-8,
+    pml_alpha_max=1e-8,
     grading_order=3,
     alpha_grading_order=1,
     kappa_max=1,

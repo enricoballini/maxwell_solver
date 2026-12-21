@@ -64,7 +64,7 @@ def run_box(simulation_grid, boundary_condition_data_per_face, materials, add_so
     fdtd.set_pml(
         gpu_solver_pointer,
         layer_count=simulation_grid.pml_layer_count,
-        alpha_max=1e-8,
+        pml_alpha_max=1e-8,
         grading_order=3,
         alpha_grading_order=1,
         kappa_max=1,
