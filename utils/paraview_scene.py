@@ -62,13 +62,13 @@ def show_slice(view, source, name, origin, normal):
     return plane, plane_display
 
 
-def set_color_scale(view, name, title, value_range, log_scale, bin_count):
-    """Viridis colour scale of the array name on value_range (lowest, highest), titled title in its scalar bar in view.
+def set_color_scale(view, name, title, value_range, log_scale, bin_count, preset="Viridis"):
+    """Colour scale (ParaView preset) of the array name on value_range (lowest, highest), titled title in its scalar bar in view.
 
     log_scale: logarithmic instead of linear. bin_count: number of discrete colours, None for a continuous scale. Returns the scalar bar.
     """
     color_map = GetColorTransferFunction(name)
-    color_map.ApplyPreset("Viridis", True)
+    color_map.ApplyPreset(preset, True)
     color_map.AutomaticRescaleRangeMode = "Never"
     color_map.RescaleTransferFunction(*value_range)
     if log_scale:

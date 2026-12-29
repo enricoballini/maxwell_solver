@@ -40,8 +40,8 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 # reconstruction; each with its own linear colour scale and arrow length, white arrows along B, stations as white crosses.
 # Tabs "Comparison E" (|E| at z = -10 km) and "Comparison B" (|B| at z = -5 km), one cell below the surface, in the ground: the physical domain seen from above, reference (left),
 # reconstructed (middle), the difference of the two (right). Each with its own linear colour scale.
-# Tab "div B": |div B| (nT/km) on the cells of the ground in the physical domain, the reference (left) and the reconstruction (right), one log scale for both
-# (one decade per colour, the highest decade holds the largest value), vertical axis stretched. The Yee update keeps div B at round-off.
+# Second row of "Comparison B": |div B| (nT/km) on the cells of the ground in the physical domain, below the panel of the same field: reference, reconstructed, and div of the
+# difference. One black-red-yellow log scale for the three (one decade per colour, the highest decade holds the largest value), vertical axis stretched. The Yee update keeps div B at round-off.
 # Tab "Conductivity padding": the ground with the PML, from the bottom of the grid up to the surface plane (z = 0), the south-west quarter (x and y below the projection center)
 # cut away to show the inside, coloured by sigma (x and y edges, log scale in 10 bins, vertical axis stretched). The x and y edges on the surface plane have the mean of the top layer and the air.
 # The black lines mark where the PML starts, the padding is what lies outside them. The air (sigma = 0) is not drawn.
@@ -187,6 +187,7 @@ file_names = {
     "difference_B": "difference_B.pvd",
     "reference_div_B": "reference_div_B.pvd",
     "reconstructed_div_B": "reconstructed_div_B.pvd",
+    "difference_div_B": "difference_div_B.pvd",
     "reference_boundary": "reference_boundary.pvd",
     "reconstructed_boundary": "reconstructed_boundary.pvd",
     "stations": "stations.vtp",
@@ -338,10 +339,21 @@ for cell, name in enumerate(boundary_names, start=1):
 physical_bounds = sources["physical_domain_box"].GetDataInformation().GetBounds()
 x_nodes, y_nodes, _ = domain_reference.reference_grid.domain_nodes
 physical_extent = [x_nodes.start, x_nodes.stop, y_nodes.start, y_nodes.stop]  # nodes along x and y
+comparison_layouts = {}
 for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -domain_reference.cell_size / 1e3), ("B", "nT", "Comparison B", -domain_reference.cell_size / 2e3)]:
     comparison_layout = CreateLayout(layout_name)
-    comparison_layout.SplitHorizontal(0, 1 / 3)
-    comparison_layout.SplitHorizontal(2, 0.5)
+    comparison_layouts[field] = comparison_layout
+    if field == "B":  # |B| in the upper row, div B in the lower one
+        comparison_layout.SplitVertical(0, 0.5)
+        comparison_layout.SplitHorizontal(1, 1 / 3)
+        comparison_layout.SplitHorizontal(4, 0.5)
+        comparison_layout.SplitHorizontal(2, 1 / 3)
+        comparison_layout.SplitHorizontal(6, 0.5)
+        cells, panel_aspect_ratio = [3, 9, 10], 1.2
+    else:
+        comparison_layout.SplitHorizontal(0, 1 / 3)
+        comparison_layout.SplitHorizontal(2, 0.5)
+        cells, panel_aspect_ratio = [1, 5, 6], 0.6
     columns = [(f"reference_{field}", field, "reference"), (f"reconstructed_{field}", field, "reconstructed"), (f"difference_{field}", f"{field}_difference", "difference")]
     slices = []
     for source_name, array_name, title in columns:
@@ -354,7 +366,7 @@ for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -do
         plane.SliceType.Normal = [0, 0, 1]
         plane.UpdatePipeline(peak_time)
         slices.append((plane, array_name, title))
-    for cell, (plane, array_name, title) in zip([1, 5, 6], slices):
+    for cell, (plane, array_name, title) in zip(cells, slices):
         largest = np.linalg.norm(vtk_to_numpy(servermanager.Fetch(plane).GetPointData().GetArray(array_name)), axis=1).max()
         comparison_view = CreateView("RenderView")
         AssignViewToLayout(view=comparison_view, layout=comparison_layout, hint=cell)
@@ -370,21 +382,19 @@ for field, unit, layout_name, slice_height in [("E", "V/km", "Comparison E", -do
         show_stations(comparison_view, 1)
         show_white(sources["physical_domain_box"], comparison_view).LineWidth = 2
         add_title(comparison_view, f"{field}_{title}_title", f"{field}, {title}", physical_bounds)
-        look_from_above(comparison_view, physical_bounds, scalar_bar_room, panel_aspect_ratio=0.6)
+        look_from_above(comparison_view, physical_bounds, scalar_bar_room, panel_aspect_ratio=panel_aspect_ratio)
 
-div_b_names = ["reference_div_B", "reconstructed_div_B"]
+div_b_names = ["reference_div_B", "reconstructed_div_B", "difference_div_B"]
 div_b_values = {}
 for name in div_b_names:
     sources[name].UpdatePipeline(peak_time)
     div_b_values[name] = vtk_to_numpy(servermanager.Fetch(sources[name]).GetPointData().GetArray("abs_div_B"))
 top_div_b_decade = np.ceil(np.log10(np.max([values.max() for values in div_b_values.values()])))
 div_b_range = [10 ** (top_div_b_decade - color_bin_count), 10 ** top_div_b_decade]  # one decade per colour
-div_b_layout = CreateLayout("div B")
-div_b_layout.SplitHorizontal(0, 0.5)
 div_b_views = []
-for cell, name in enumerate(div_b_names, start=1):
+for cell, name in zip([5, 13, 14], div_b_names):
     div_b_view = CreateView("RenderView")
-    AssignViewToLayout(view=div_b_view, layout=div_b_layout, hint=cell)
+    AssignViewToLayout(view=div_b_view, layout=comparison_layouts["B"], hint=cell)
     div_b_display = Show(sources[name], div_b_view)
     div_b_display.Representation = "Surface"
     ColorBy(div_b_display, ("POINTS", "abs_div_B"))
@@ -397,9 +407,9 @@ for cell, name in enumerate(div_b_names, start=1):
     div_b_title_display.FontSize = 14
     paraview_scene.label_axes(div_b_view)
     div_b_views.append(div_b_view)
-# the colour map is shared: set it once, after the ColorBy of both views (ColorBy rescales it); its bar in the right view
+# the colour map is shared: set it once, after the ColorBy of all the views (ColorBy rescales it); its bar in the right view
 div_b_display.SetScalarBarVisibility(div_b_view, True)
-div_b_bar = paraview_scene.set_color_scale(div_b_view, "abs_div_B", "|div B| (nT/km)", div_b_range, log_scale=True, bin_count=color_bin_count)
+div_b_bar = paraview_scene.set_color_scale(div_b_view, "abs_div_B", "|div B| (nT/km)", div_b_range, log_scale=True, bin_count=color_bin_count, preset="Black-Body Radiation")
 div_b_bar.ScalarBarLength = 0.4
 div_b_bar.WindowLocation = "Lower Right Corner"
 div_b_bar.TitleFontSize = 16

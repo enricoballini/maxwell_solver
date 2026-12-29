@@ -23,6 +23,7 @@ import compare  # noqa: E402
 #   reference_boundary.pvd, reconstructed_boundary.pvd: B_x, B_y (nT) on the plane k_g + 1/2 (z = 5 km) at the cell centres: the reference, and the boundary data of the reconstruction
 #   (interpolation of the station values at the measurement times), arrays reference_boundary and reconstructed_boundary.
 #   reference_div_B.pvd, reconstructed_div_B.pvd: array abs_div_B, |div B| (nT/km) at the centres of the cells of the ground (z <= 0) in the physical domain.
+#   difference_div_B.pvd: the same for div of the difference, reconstructed minus reference.
 # The reconstruction is the ground alone: its series and the difference series stop at the surface plane k_g (z = 0).
 # stations.vtp: a cross at every station. sigma.vti: vector (S/m) on the primal nodes.
 # primal_grid.vtp, dual_grid.vtp: grid lines on three planes; physical_domain_box.vtp, pml_outer_box.vtp: the PML (10 cells on every side) is in between.
@@ -412,3 +413,13 @@ for name, fields in [
         np.abs(divergence_times_cell_size) * nanotesla_per_tesla / cell_km,
         times,
     )
+difference_divergence_times_cell_size = compare.divergence_in_ground(
+    reconstructed_fields["B"] - reference_fields["B"][ground_layers],
+    ground_surface_z_index,
+    domain_reference.reference_grid,
+)  # T
+write_divergence_series(
+    "difference_div_B",
+    np.abs(difference_divergence_times_cell_size) * nanotesla_per_tesla / cell_km,
+    times,
+)
