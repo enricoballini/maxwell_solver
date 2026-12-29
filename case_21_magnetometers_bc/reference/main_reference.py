@@ -35,10 +35,12 @@ pml_sigma_max_factor = 0.8
 current_sheet_z = 100_000  # m above the ground, z0
 spline_count_x = 3  # cubic B-splines, zero on the outer faces of the grid
 spline_count_y = 3
-reference_current = 100e3  # A
+reference_current = (
+    500e3  # A, B on the ground of the order of the IMAGE perturbation of case_22
+)
 
 # stations: random cells of the ground, the magnetometer at the centre of the cell
-station_count = 30  # n_stations
+station_count = 50  # n_stations
 station_seed = 0
 
 # measurement times: equally spaced, the last one at the end of the time window
@@ -258,7 +260,8 @@ def source_current(position: np.ndarray, time: float) -> np.ndarray:
 
 def is_in_source_region(position: np.ndarray) -> np.ndarray:
     """True where position (x, y, z) in m is on the plane of J_x, J_y nodes nearest to z = current_sheet_z.
-    This function is separate from source_current for computational efficiency: the solver does not evaluate the current where it is zero."""
+    This function is separate from source_current for computational efficiency: the solver does not evaluate the current where it is zero.
+    """
     z = position[2]
     cell_size = domain_reference.cell_size
     sheet_plane_z = np.round(current_sheet_z / cell_size) * cell_size
@@ -313,6 +316,11 @@ if __name__ == "__main__":
     os.makedirs("../results/reference", exist_ok=True)
 
     check_inputs()
+    print(
+        f"\n\nWARNING: the simulated time, {duration:.2f} s, is very small compared to a real storm, "
+        "which lasts hours\n\n",
+        flush=True,
+    )
 
     grid = domain_reference.reference_grid
     ground_conductivity = create_ground_conductivity(

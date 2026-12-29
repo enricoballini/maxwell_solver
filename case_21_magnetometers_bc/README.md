@@ -18,13 +18,13 @@ the reconstruction in `reconstruction/domain_reconstruction.py` and `reconstruct
 
 ## Same problem as case_20
 
-Ground, time window, reference current, stations and measurement times are those of case_20, so the two
-results can be compared:
+Ground, time window, stations and measurement times are those of case_20; the reference current is 5 times
+that of case_20, so B on the ground has the order of magnitude of the IMAGE data of case_22:
 
 - 600 km x 600 km on Umeå, 10 km cells, 10 PML cells on every PML face, 150 000 steps (2.86 s);
 - reference: the current vortex of case_20 on $z_0 = 100$ km (3 x 3 cubic B-splines on the whole grid,
-  $I_0 = 100$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; the fields in `results/reference/` are
-  identical to case_20's;
+  $I_0 = 500$ kA, $g(t) = 16 s^2(1-s)^2$), 300 km high with PML on every face; the fields in `results/reference/` are
+  5 times case_20's;
 - 3 stations in random cells of the physical domain (seed 0), the same cells as case_20, the magnetometer at
   the centre of the cell;
 - 10 measurement times $t_m = m\,T/10$.
@@ -42,8 +42,11 @@ results can be compared:
 2. **Synthetic data** (`reconstruction/main_reconstruction.py` from here on): $\mathbf B$ of the reference at the 3 stations at the 10 measurement times
    (`utils/interpolation.py`, `sample_stations`: bilinear on the plane of each component; $B_x$, $B_y$ half a cell
    above the surface, $B_z$ on it).
-3. **Boundary data** on the top face (`utils/interpolation.py`): Shepard weights with gradient correction
-   ($p = 4$, $\nu = 1$) in space at every measurement time; piecewise linear in time between the measurement times
+3. **Boundary data** on the top face (`utils/interpolation.py`): in space at every measurement time, with
+   `space_interpolation_method` of `main_reconstruction.py`: `shepard` (default; Shepard weights with gradient
+   correction, $p = 4$, $\nu_{\mathrm{grad}} = 0.1$), `rbf` (Gaussian, $L = 150$ km) or `linear` (outside the convex hull of the
+   stations: the value at the closest point of the hull). `./run_check_interpolation.sh` compares the three with the
+   reference (`results/figures/interpolation_on_ground.pdf`); piecewise linear in time between the measurement times
    and a linear ramp from $\mathbf B = 0$ at $t_- = -T$ (`t_minus`) to the first one; the reconstruction starts at $t_-$.
 4. **Reconstruction**: the ground alone, no ionospheric current, zero fields at $t = 0$. Box of 600 km x 600 km x
    70 km (six ground layers and the surface plane), `boundary_condition_per_face`: top face `pmc`, the five others `pml`. The grid

@@ -49,7 +49,7 @@ results can be compared:
    (`utils/interpolation.py`, `sample_stations`: bilinear on the plane of each component; $B_x$, $B_y$ half a cell
    above the surface, $B_z$ on it).
 3. **Boundary data** on the top face (`utils/interpolation.py`): Shepard weights with gradient correction
-   ($p = 4$, $\nu = 1$) in space at every measurement time; piecewise linear in time between the measurement times
+   ($p = 4$, $\nu_{\mathrm{grad}} = 0.1$) in space at every measurement time; piecewise linear in time between the measurement times
    and a linear ramp from $\mathbf B = 0$ at $t_- = -T$ (`t_minus`) to the first one; the reconstruction starts at $t_-$.
 4. **Reconstruction**: the ground alone, no ionospheric current, zero fields at $t = 0$. Box of 600 km x 600 km x
    70 km (six ground layers and the surface plane), `boundary_condition_per_face`: top face `pmc`, the five others `pml`. The grid

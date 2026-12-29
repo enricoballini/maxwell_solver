@@ -2,7 +2,7 @@
 import json
 import os
 import warnings
-from datetime import datetime
+from datetime import datetime, timedelta
 from pdb import set_trace as st
 
 import domain  # puts the folder of src and utils on the path
@@ -12,6 +12,7 @@ from plot_IMAGE_magnetometer_data import (
     read_station_codes,
     read_station_coordinates,
 )
+from preprocess import data_date, perturbation_file, storm_start_time
 from src import fdtd, solver
 from utils import interpolation, preprocess
 from utils.grid import Grid
@@ -38,29 +39,35 @@ pml_sigma_max_factor = 0.8
 # GPU
 threads_per_block = 1024  # GPU threads per block, speed only
 
-# magnetometer data (IMAGE network, 10 s samples) and the simulated time window
-data_date = "20240510"  # YYYYMMDD, UT
-window_start_time = "22:30:00"  # UT, t_0
-window_duration = 600  # s, T - t_0
-downsample_interval = 60  # s
+# magnetometer data (IMAGE network, 10 s samples) without the baseline, written by
+# preprocess.py (date and storm_start_time are set there), and the simulated time window,
+# centred on storm_start_time
+window_duration = 20  # s, T - t_0
+downsample_interval = 10  # s, the sampling interval of the data: every sample is kept
 data_header_line_count = 2
 tesla_per_nanotesla = 1e-9
 # IMAGE: X north, Y east, Z down; grid: x east, y north, z up
 grid_component_columns = (1, 0, 2)
 grid_component_signs = (1, 1, -1)
-interpolation_exponent = 4  # p
-gradient_correction_factor = 1  # nu
+space_interpolation_method = "shepard"  # in space: "shepard", "rbf" or "linear"
+space_interpolation_parameters = {
+    "shepard": {"exponent": 4, "nu_grad": 0.1},  # p, nu_grad (gradient correction)
+    "rbf": {"length_scale": 300e3},  # m, L of the Gaussian exp(-(r / L)^2)
+    "linear": {},
+}
 
-# time axis: t = 0 at t_0 (window_start_time); the simulation starts at t_-, step n at
-# t_- + n time_step; data and output on multiples of steps_between_output_saves
-steps_between_output_saves = round(downsample_interval / time_step)
+# time axis: t = 0 at t_0, the start of the window; the simulation starts at t_-; the data
+# are linear in time between the samples
+t_minus = -0.5  # s, t_- of the notes: B = 0 until here, then linear ramp to t_0
 data_time_count = round(window_duration / downsample_interval) + 1
-data_step_times = (
-    steps_between_output_saves * np.arange(data_time_count) * time_step
-)  # s, the first one is t_0 = 0
+data_step_times = downsample_interval * np.arange(data_time_count)  # s, from t_0 = 0
 T = data_step_times[-1]  # s, T of the notes: the last data time
-t_minus = -T  # s, t_- of the notes: B = 0 until here, linear ramp to t_0
-step_count = round((T - t_minus) / time_step)
+ramp_step_count = round(-t_minus / time_step)  # from t_- to t_0
+
+# output: from t_0 to T, step indices counted from t_0
+output_interval = 1  # s
+steps_between_output_saves = round(output_interval / time_step)
+step_count = round(window_duration / output_interval) * steps_between_output_saves
 
 # ground
 conductivity_file = "data/conduct.json"
@@ -239,10 +246,11 @@ def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     Returns the codes of these stations, their positions (m) from the grid node (0, 0), shape (stations, 2),
     and their B (T) at data_step_times, shape (times, stations, 3).
     """
-    window_start = datetime.strptime(
-        f"{data_date} {window_start_time}", "%Y%m%d %H:%M:%S"
+    storm_start = datetime.strptime(
+        f"{data_date} {storm_start_time}", "%Y%m%d %H:%M:%S"
     )
-    text_file = f"data/IMAGE_{data_date}_text.txt"
+    window_start = storm_start - timedelta(seconds=window_duration / 2)  # t_0
+    text_file = perturbation_file
     text2_file = f"data/IMAGE_{data_date}_text2.txt"
     _, image_field = read_downsampled_image_data(
         text_file,
@@ -321,8 +329,8 @@ if __name__ == "__main__":
         station_positions,
         grid.shape[:2],
         grid.cell_size,
-        interpolation_exponent,
-        gradient_correction_factor,
+        space_interpolation_method,
+        space_interpolation_parameters[space_interpolation_method],
         vacuum_permeability,
     )
     boundary_condition_data_per_face = {
@@ -331,8 +339,8 @@ if __name__ == "__main__":
         )
     }
     print(
-        f"{step_count} steps of {time_step:.2e} s from t_- = {t_minus:.0f} s to T = {T:.0f} s, "
-        f"output every {steps_between_output_saves} steps",
+        f"{ramp_step_count + step_count} steps of {time_step:.2e} s from t_- = {t_minus} s "
+        f"to T = {T:.0f} s, output every {steps_between_output_saves} steps from t_0 = 0",
         flush=True,
     )
 
@@ -358,6 +366,11 @@ if __name__ == "__main__":
         initial_condition=initial_condition,
     )
 
+    # from t_- to t_0: the ramp of the boundary data, no output
+    print(f"ramp from t_- = {t_minus} s to t_0 = 0", flush=True)
+    solver.advance_n_timestep(simulation=simulation, n=ramp_step_count)
+
+    # from t_0 to T: output every output_interval
     for first_step_idx in range(0, step_count, steps_between_output_saves):
         E, B = solver.advance_n_timestep(
             simulation=simulation, n=steps_between_output_saves
@@ -366,7 +379,10 @@ if __name__ == "__main__":
         last_step_idx = first_step_idx + steps_between_output_saves
         np.save(f"results/E_{last_step_idx:06d}.npy", E)
         np.save(f"results/B_{last_step_idx:06d}.npy", B)
-        print(f"step {last_step_idx}/{step_count}", flush=True)
+        print(
+            f"step {last_step_idx}/{step_count} ({last_step_idx / step_count:.0%})",
+            flush=True,
+        )
 
     solver.delete_simulation(simulation)
 

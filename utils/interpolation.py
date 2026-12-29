@@ -1,14 +1,17 @@
 """Interpolation of the magnetometer data on a plane and in time.
 
 Notes: 03_physics.tex, "B data", "From the stations to S_g" and "From the times t_l to [t_0, T]".
-Space: the interpolation of Araujo2025, Sec. 4.2 (Shepard weights with a gradient correction), one
-scalar at a time. Time: piecewise linear on the data times, and a linear ramp from zero before the
+Space, one scalar at a time, the methods of space_interpolation_methods: "shepard" (Araujo2025,
+Sec. 4.2: Shepard weights with a gradient correction), "rbf" (Gaussian radial basis functions) and
+"linear" (on the triangles of the stations). Time: piecewise linear on the data times, and a linear ramp from zero before the
 first data time. The functions at the end bring the data to the top face of a simulation (the H_x,
 H_y planes) and read a simulated B at the stations.
 """
 
 import numpy as np
+from scipy.interpolate import LinearNDInterpolator, RBFInterpolator
 from scipy.ndimage import map_coordinates
+from scipy.spatial import Delaunay
 
 
 def compute_shepard_weights(target_positions, station_positions, exponent):
@@ -44,8 +47,8 @@ def estimate_gradients(station_positions, station_values, exponent):
     return (weights[..., None] * slopes).sum(axis=1) / weights.sum(axis=1)[:, None]
 
 
-def compute_correction_length(station_values, gradients, correction_factor):
-    """nu~ = nu (max F - min F) / max_s |D_s| (Araujo2025, eq. (9)), nu = correction_factor.
+def compute_correction_length(station_values, gradients, nu_grad):
+    """nu~ = nu_grad (max F - min F) / max_s |D_s| (Araujo2025, eq. (9)).
 
     0 when all the values are equal (no correction is needed).
     """
@@ -53,18 +56,18 @@ def compute_correction_length(station_values, gradients, correction_factor):
     if largest_gradient == 0:
         return 0.0
     return (
-        correction_factor
+        nu_grad
         * (station_values.max() - station_values.min())
         / largest_gradient
     )
 
 
-def interpolate_in_space(
+def interpolate_in_space_shepard(
     target_positions,
     station_positions,
     station_values,
     exponent,
-    correction_factor,
+    nu_grad,
 ):
     """F(x) = sum_s w_s(x) (F_s + DF_s(x)) / sum_s w_s(x) at the targets, F(x_s) = F_s, with
 
@@ -82,7 +85,7 @@ def interpolate_in_space(
     for time_index, values in enumerate(station_values):
         gradients = estimate_gradients(station_positions, values, exponent)
         correction_length = compute_correction_length(
-            values, gradients, correction_factor
+            values, gradients, nu_grad
         )
         reach = np.divide(
             correction_length,
@@ -93,6 +96,67 @@ def interpolate_in_space(
         corrections = np.einsum("tsq,sq->ts", offsets, gradients) * reach
         interpolated[time_index] = (weights * (values + corrections)).sum(axis=1)
     return interpolated
+
+
+def interpolate_in_space_rbf(
+    target_positions,
+    station_positions,
+    station_values,
+    length_scale,
+):
+    """F(x) = sum_s c_s exp(-(|x - x_s| / L)^2) + c_0, with F(x_s) = F_s and sum_s c_s = 0.
+
+    Radial basis functions with a Gaussian kernel, L = length_scale in the unit of the positions.
+    The constant c_0 is added by scipy's RBFInterpolator: far from all the stations F tends to it.
+    Arrays as in interpolate_in_space_shepard.
+    """
+    interpolator = RBFInterpolator(
+        station_positions,
+        station_values.T,
+        kernel="gaussian",
+        epsilon=1 / length_scale,
+    )
+    return interpolator(target_positions).T
+
+
+def interpolate_in_space_linear(
+    target_positions,
+    station_positions,
+    station_values,
+):
+    """F linear on every triangle of the Delaunay triangulation of the stations, F(x_s) = F_s.
+
+    Outside the convex hull of the stations, where scipy's LinearNDInterpolator gives no value,
+    F takes its value at the closest point of the hull. Arrays as in interpolate_in_space_shepard.
+    """
+    triangulation = Delaunay(station_positions)
+    interpolator = LinearNDInterpolator(triangulation, station_values.T)
+    interpolated = interpolator(target_positions).T  # (times, targets), NaN outside the hull
+    outside = np.isnan(interpolated).any(axis=0)
+
+    edges = triangulation.convex_hull  # station indices of the ends, (edges, 2)
+    starts = station_positions[edges[:, 0]]
+    directions = station_positions[edges[:, 1]] - starts
+    offsets = target_positions[outside, None, :] - starts  # (outside, edges, 2)
+    # closest point of every edge: start + fraction * direction
+    fractions = np.clip(
+        (offsets * directions).sum(axis=-1) / (directions**2).sum(axis=-1), 0, 1
+    )
+    distances = np.linalg.norm(offsets - fractions[..., None] * directions, axis=-1)
+    closest_edges = distances.argmin(axis=1)
+    fraction = fractions[np.arange(len(closest_edges)), closest_edges]
+    first, last = edges[closest_edges].T
+    interpolated[:, outside] = (1 - fraction) * station_values[
+        :, first
+    ] + fraction * station_values[:, last]
+    return interpolated
+
+
+space_interpolation_methods = {
+    "shepard": interpolate_in_space_shepard,
+    "rbf": interpolate_in_space_rbf,
+    "linear": interpolate_in_space_linear,
+}
 
 
 def interpolate_in_time(data_times, data_fields, time, t_minus):
@@ -132,25 +196,25 @@ def create_boundary_fields(
     station_positions,
     node_shape,
     cell_size,
-    exponent,
-    correction_factor,
+    method,
+    method_parameters,
     vacuum_permeability,
 ):
     """H_x and H_y (A/m) on the plane of the top face at every data time, interpolated in space
     from the stations, shape (times, 2, nodes along x, nodes along y).
 
     station_field: B (T) at the stations, shape (times, stations, 3); positions in m.
+    method: a key of space_interpolation_methods; method_parameters: the other arguments of
+    its function, lengths in m.
     """
-    meters_per_kilometer = 1e3
+    interpolate = space_interpolation_methods[method]
     boundary_fields = np.empty((len(station_field), 2, *node_shape))
     for component_index, component in enumerate("xy"):
-        boundary_fields[:, component_index] = interpolate_in_space(
-            compute_plane_positions(component, node_shape, cell_size)
-            / meters_per_kilometer,
-            station_positions / meters_per_kilometer,
+        boundary_fields[:, component_index] = interpolate(
+            compute_plane_positions(component, node_shape, cell_size),
+            station_positions,
             station_field[:, :, component_index],
-            exponent,
-            correction_factor,
+            **method_parameters,
         ).reshape(-1, *node_shape)
     return boundary_fields / vacuum_permeability
 

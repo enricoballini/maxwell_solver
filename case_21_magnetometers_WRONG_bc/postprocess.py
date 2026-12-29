@@ -370,7 +370,7 @@ boundary_fields = (
         extended_shape[:2],
         domain_reference.cell_size,
         main_reconstruction.interpolation_exponent,
-        main_reconstruction.gradient_correction_factor,
+        main_reconstruction.nu_grad,
         main_reference.vacuum_permeability,
     )
 )  # T

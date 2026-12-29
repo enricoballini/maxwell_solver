@@ -55,7 +55,7 @@ projection_scale_factor = 1  # length factor at the center
 
 # boundary data
 interpolation_exponent = 4  # p
-gradient_correction_factor = 1  # nu
+nu_grad = 0.1  # of the gradient correction
 t_minus = -T  # s, t_- of the notes: B = 0 until here, then linear ramp to t_0
 
 # GPU
@@ -209,7 +209,7 @@ if __name__ == "__main__":
         grid.shape[:2],
         domain_reconstruction.cell_size,
         interpolation_exponent,
-        gradient_correction_factor,
+        nu_grad,
         vacuum_permeability,
     )
 

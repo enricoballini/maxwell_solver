@@ -369,8 +369,10 @@ boundary_fields = (
         stations["station_positions"],
         extended_shape[:2],
         domain_reference.cell_size,
-        main_reconstruction.interpolation_exponent,
-        main_reconstruction.gradient_correction_factor,
+        main_reconstruction.space_interpolation_method,
+        main_reconstruction.space_interpolation_parameters[
+            main_reconstruction.space_interpolation_method
+        ],
         main_reference.vacuum_permeability,
     )
 )  # T

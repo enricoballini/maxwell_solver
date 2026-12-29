@@ -44,8 +44,8 @@ def estimate_gradients(station_positions, station_values, exponent):
     return (weights[..., None] * slopes).sum(axis=1) / weights.sum(axis=1)[:, None]
 
 
-def compute_correction_length(station_values, gradients, correction_factor):
-    """nu~ = nu (max F - min F) / max_s |D_s| (Araujo2025, eq. (9)), nu = correction_factor.
+def compute_correction_length(station_values, gradients, nu_grad):
+    """nu~ = nu_grad (max F - min F) / max_s |D_s| (Araujo2025, eq. (9)).
 
     0 when all the values are equal (no correction is needed).
     """
@@ -53,7 +53,7 @@ def compute_correction_length(station_values, gradients, correction_factor):
     if largest_gradient == 0:
         return 0.0
     return (
-        correction_factor
+        nu_grad
         * (station_values.max() - station_values.min())
         / largest_gradient
     )
@@ -64,7 +64,7 @@ def interpolate_in_space(
     station_positions,
     station_values,
     exponent,
-    correction_factor,
+    nu_grad,
 ):
     """F(x) = sum_s w_s(x) (F_s + DF_s(x)) / sum_s w_s(x) at the targets, F(x_s) = F_s, with
 
@@ -82,7 +82,7 @@ def interpolate_in_space(
     for time_index, values in enumerate(station_values):
         gradients = estimate_gradients(station_positions, values, exponent)
         correction_length = compute_correction_length(
-            values, gradients, correction_factor
+            values, gradients, nu_grad
         )
         reach = np.divide(
             correction_length,
@@ -133,7 +133,7 @@ def create_boundary_fields(
     node_shape,
     cell_size,
     exponent,
-    correction_factor,
+    nu_grad,
     vacuum_permeability,
 ):
     """H_x, H_y and H_z (A/m) on the plane of the top face at every data time, interpolated in space
@@ -150,7 +150,7 @@ def create_boundary_fields(
             station_positions / meters_per_kilometer,
             station_field[:, :, component_index],
             exponent,
-            correction_factor,
+            nu_grad,
         ).reshape(-1, *node_shape)
     return boundary_fields / vacuum_permeability
 

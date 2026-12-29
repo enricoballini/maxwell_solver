@@ -34,7 +34,7 @@ pml_kappa_max = 1
 pml_sigma_max_factor = 0.8
 
 # stations: random cells of the ground, the magnetometer at the centre of the cell
-station_count = 30  # n_stations
+station_count = 50  # n_stations
 station_seed = 0
 
 # measurement times: equally spaced, the last one at the end of the time window
@@ -54,8 +54,12 @@ projection_center_longitude = 20.26  # degrees, Umeå
 projection_scale_factor = 1  # length factor at the center
 
 # boundary data
-interpolation_exponent = 4  # p
-gradient_correction_factor = 1  # nu
+space_interpolation_method = "shepard"  # in space: "shepard", "rbf" or "linear"
+space_interpolation_parameters = {
+    "shepard": {"exponent": 4, "nu_grad": 0.1},  # p, nu_grad (gradient correction)
+    "rbf": {"length_scale": 150e3},  # m, L of the Gaussian exp(-(r / L)^2)
+    "linear": {},
+}
 t_minus = -T  # s, t_- of the notes: B = 0 until here, then linear ramp to t_0
 
 # GPU
@@ -202,14 +206,16 @@ if __name__ == "__main__":
             )
             for magnetic_field in reference_magnetic_fields
         ]
-    ).astype(float)  # T, shape (times, stations, 3)
+    ).astype(
+        float
+    )  # T, shape (times, stations, 3)
     boundary_fields = interpolation.create_boundary_fields(
         data,
         station_positions,
         grid.shape[:2],
         domain_reconstruction.cell_size,
-        interpolation_exponent,
-        gradient_correction_factor,
+        space_interpolation_method,
+        space_interpolation_parameters[space_interpolation_method],
         vacuum_permeability,
     )
 
