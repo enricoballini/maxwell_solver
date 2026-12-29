@@ -42,6 +42,9 @@ threads_per_block = 1024  # GPU threads per block, speed only
 # preprocess.py (date and storm_start_time are set there), and the simulated time window,
 # centred on storm_start_time
 window_duration = 20  # s, T - t_0
+window_start = datetime.strptime(
+    f"{data_date} {storm_start_time}", "%Y%m%d %H:%M:%S"
+) - timedelta(seconds=window_duration / 2)  # t_0
 data_header_line_count = 2
 tesla_per_nanotesla = 1e-9
 # IMAGE: X north, Y east, Z down; grid: x east, y north, z up
@@ -140,6 +143,11 @@ def create_full_grid_conductivity(
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
+def compute_seconds_after(times: list[datetime], start: datetime) -> np.ndarray:
+    """Time (s) of every entry of times after start."""
+    return np.array([(time - start).total_seconds() for time in times])
+
+
 def read_window_image_data(
     text_file: str,
     window_start: datetime,
@@ -148,14 +156,9 @@ def read_window_image_data(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Times (s after window_start) and magnetic field (nT, IMAGE components X, Y, Z) of every
     sample of the file in the window. The field has shape (times, stations, 3).
-
-    The file must have a sample at the start and one at the end of the window.
     """
     times, field = read_magnetic_field(text_file, header_line_count)
-    seconds = np.array(
-        [(timestamp - window_start).total_seconds() for timestamp in times]
-    )
-    preprocess.check_window_on_data(seconds, window_start, window_duration)
+    seconds = compute_seconds_after(times, window_start)
     inside = (seconds >= 0) & (seconds <= window_duration)
     return seconds[inside], field[inside]
 
@@ -223,10 +226,6 @@ def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
     Returns the codes of these stations, their positions (m) from the grid node (0, 0), shape (stations, 2),
     the times (s from t_0) of the data and their B (T), shape (times, stations, 3).
     """
-    storm_start = datetime.strptime(
-        f"{data_date} {storm_start_time}", "%Y%m%d %H:%M:%S"
-    )
-    window_start = storm_start - timedelta(seconds=window_duration / 2)  # t_0
     text_file = perturbation_file
     text2_file = f"data/IMAGE_{data_date}_text2.txt"
     data_times, image_field = read_window_image_data(
@@ -258,7 +257,8 @@ def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def check_inputs() -> None:
-    """Raise if the domain lengths, pml_alpha_max or the time step are not valid."""
+    """Raise if the domain lengths, pml_alpha_max, the time step or the time window of the data are
+    not valid."""
     preprocess.check_domain_lengths(
         (domain.domain_x_length, domain.domain_y_length, domain.domain_z_length),
         domain.cell_size,
@@ -270,6 +270,10 @@ def check_inputs() -> None:
         relative_permittivity,
         vacuum_permeability,
         vacuum_permittivity,
+    )
+    times, _ = read_magnetic_field(perturbation_file, data_header_line_count)
+    preprocess.check_window_on_data(
+        compute_seconds_after(times, window_start), window_start, window_duration
     )
 
 
