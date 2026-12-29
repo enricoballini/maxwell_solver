@@ -18,8 +18,8 @@ Every parameter is at the top of `main.py`.
 ## Parameters of the time axis
 
 `data_date` and `storm_start_time` (17:00:00 UT) are in `preprocess.py`. The window $[t_0, T]$ of
-`window_duration` = 20 s is centred on `storm_start_time`: the three 10 s samples at $t = 0, 10, 20$ s
-(`downsample_interval` = 10 s), linear in time between them, as in case_21. The simulation starts at
+`window_duration` = 20 s is centred on `storm_start_time`: the three samples of the file in it, at $t = 0, 10, 20$ s
+(the window must start and end on a sample), linear in time between them, as in case_21. The simulation starts at
 $t_- = -0.5$ s (`t_minus`) and the data grow linearly from zero between $t_-$ and $t_0$.
 $\mathbf E$ and $\mathbf B$ are saved every `output_interval` = 1 s from $t_0$. 1.1e6 steps, about 20 min on
 the laptop GPU (about 1 ms per step).
@@ -38,7 +38,7 @@ the laptop GPU (about 1 ms per step).
    stations (rule of IMAGE); the mean of each station over it is subtracted. Test: `tests/test_image_preprocess.py`.
    Figure: `results/figures/IMAGE_<date>_baseline_and_perturbation.pdf`, one page per station from north to south (total field, baseline,
    perturbation), the same vertical scale for all the stations, the storm shaded from `storm_start_time`.
-1. `main.py`: data of the window at the sampling interval (`downsample_in_time`), on the chosen stations.
+1. `main.py`: every sample of the window (`read_window_image_data`), on the chosen stations.
 2. `utils/interpolation.py`: interpolation in space on the plane of the top face at every data time, with
    `space_interpolation_method` of `main.py`: `shepard` (default; Shepard weights with gradient correction,
    $p = 4$, $\nu_{\mathrm{grad}} = 0.1$), `rbf` (Gaussian, $L = 300$ km) or `linear` (outside the convex hull of the stations: the

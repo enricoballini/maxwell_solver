@@ -1,7 +1,6 @@
 # ruff: noqa: I001
 import json
 import os
-import warnings
 from datetime import datetime, timedelta
 from pdb import set_trace as st
 
@@ -43,7 +42,6 @@ threads_per_block = 1024  # GPU threads per block, speed only
 # preprocess.py (date and storm_start_time are set there), and the simulated time window,
 # centred on storm_start_time
 window_duration = 20  # s, T - t_0
-downsample_interval = 10  # s, the sampling interval of the data: every sample is kept
 data_header_line_count = 2
 tesla_per_nanotesla = 1e-9
 # IMAGE: X north, Y east, Z down; grid: x east, y north, z up
@@ -59,9 +57,7 @@ space_interpolation_parameters = {
 # time axis: t = 0 at t_0, the start of the window; the simulation starts at t_-; the data
 # are linear in time between the samples
 t_minus = -0.5  # s, t_- of the notes: B = 0 until here, then linear ramp to t_0
-data_time_count = round(window_duration / downsample_interval) + 1
-data_step_times = downsample_interval * np.arange(data_time_count)  # s, from t_0 = 0
-T = data_step_times[-1]  # s, T of the notes: the last data time
+T = window_duration  # s, T of the notes: the last data time
 ramp_step_count = round(-t_minus / time_step)  # from t_- to t_0
 
 # output: from t_0 to T, step indices counted from t_0
@@ -144,43 +140,24 @@ def create_full_grid_conductivity(
     return np.pad(domain_conductivity, padding, mode="edge")
 
 
-def downsample_in_time(
-    sample_times: np.ndarray, values: np.ndarray, interval: float, duration: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Block means: at the times 0, interval, 2 interval, ... duration the mean of the samples
-    within interval / 2 of that time (missing values ignored), shape (new times, ...).
-
-    sample_times (s) is the time of every entry of values along the first axis.
-    """
-    new_times = interval * np.arange(round(duration / interval) + 1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)  # all samples missing
-        new_values = np.array(
-            [
-                np.nanmean(
-                    values[np.abs(sample_times - new_time) < interval / 2], axis=0
-                )
-                for new_time in new_times
-            ]
-        )
-    return new_times, new_values
-
-
-def read_downsampled_image_data(
+def read_window_image_data(
     text_file: str,
     window_start: datetime,
     window_duration: float,
-    downsample_interval: float,
     header_line_count: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Times (s after window_start) and magnetic field (nT, IMAGE components X, Y, Z) of the
-    window, downsampled in time. The field has shape (times, stations, 3).
+    """Times (s after window_start) and magnetic field (nT, IMAGE components X, Y, Z) of every
+    sample of the file in the window. The field has shape (times, stations, 3).
+
+    The file must have a sample at the start and one at the end of the window.
     """
     times, field = read_magnetic_field(text_file, header_line_count)
     seconds = np.array(
         [(timestamp - window_start).total_seconds() for timestamp in times]
     )
-    return downsample_in_time(seconds, field, downsample_interval, window_duration)
+    preprocess.check_window_on_data(seconds, window_start, window_duration)
+    inside = (seconds >= 0) & (seconds <= window_duration)
+    return seconds[inside], field[inside]
 
 
 def convert_to_grid_components(
@@ -240,11 +217,11 @@ def choose_stations(
     return inside & np.isfinite(magnetic_field).all(axis=(0, 2))
 
 
-def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Magnetometer data of the window, downsampled in time, on the stations inside the domain with data.
+def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Magnetometer data of the window on the stations inside the domain with data.
 
     Returns the codes of these stations, their positions (m) from the grid node (0, 0), shape (stations, 2),
-    and their B (T) at data_step_times, shape (times, stations, 3).
+    the times (s from t_0) of the data and their B (T), shape (times, stations, 3).
     """
     storm_start = datetime.strptime(
         f"{data_date} {storm_start_time}", "%Y%m%d %H:%M:%S"
@@ -252,12 +229,8 @@ def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     window_start = storm_start - timedelta(seconds=window_duration / 2)  # t_0
     text_file = perturbation_file
     text2_file = f"data/IMAGE_{data_date}_text2.txt"
-    _, image_field = read_downsampled_image_data(
-        text_file,
-        window_start,
-        window_duration,
-        downsample_interval,
-        data_header_line_count,
+    data_times, image_field = read_window_image_data(
+        text_file, window_start, window_duration, data_header_line_count
     )
     station_codes = np.array(read_station_codes(text_file))
     station_coordinates = read_station_coordinates(text2_file)
@@ -281,7 +254,7 @@ def read_station_data() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         grid_component_signs,
         tesla_per_nanotesla,
     )
-    return station_codes[used], station_positions[used], station_field
+    return station_codes[used], station_positions[used], data_times, station_field
 
 
 def check_inputs() -> None:
@@ -323,7 +296,7 @@ if __name__ == "__main__":
     )
 
     # boundary data on the plane of the top face at every data time
-    _, station_positions, station_field = read_station_data()
+    _, station_positions, data_times, station_field = read_station_data()
     boundary_fields = interpolation.create_boundary_fields(
         station_field,
         station_positions,
@@ -335,7 +308,7 @@ if __name__ == "__main__":
     )
     boundary_condition_data_per_face = {
         "z_high": interpolation.make_boundary_data(
-            data_step_times, boundary_fields, t_minus, time_step
+            data_times, boundary_fields, t_minus, time_step
         )
     }
     print(

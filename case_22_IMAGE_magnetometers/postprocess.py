@@ -23,14 +23,14 @@ map_figure_file = "results/figures/magnetic_field_on_ground.pdf"
 
 
 def compute_data_at_samples(
-    station_field: np.ndarray, sample_times: np.ndarray
+    data_times: np.ndarray, station_field: np.ndarray, sample_times: np.ndarray
 ) -> np.ndarray:
     """The data B (nT) at the sample times: piecewise linear in time and the ramp before t_0, as
     the boundary data of the simulation, shape (samples, stations, 3)."""
     return nanotesla * np.array(
         [
             interpolation.interpolate_in_time(
-                main.data_step_times, station_field, sample_time, main.t_minus
+                data_times, station_field, sample_time, main.t_minus
             )
             for sample_time in sample_times
         ]
@@ -204,14 +204,14 @@ if __name__ == "__main__":
     os.makedirs("results/figures", exist_ok=True)
     plt.rcParams.update({"text.usetex": True, "font.family": "serif"})
 
-    station_codes, station_positions, station_field = main.read_station_data()
+    station_codes, station_positions, data_times, station_field = main.read_station_data()
     sample_steps = np.arange(
         main.steps_between_output_saves,
         main.step_count + 1,
         main.steps_between_output_saves,
     )
     sample_times = sample_steps * main.time_step  # s, from t_0 = 0
-    data = compute_data_at_samples(station_field, sample_times)
+    data = compute_data_at_samples(data_times, station_field, sample_times)
     simulated = sample_simulated_field(station_positions, sample_steps)
 
     window_rms = {
@@ -247,7 +247,7 @@ if __name__ == "__main__":
     with PdfPages(map_figure_file) as pdf, plt.rc_context({"font.size": 8}):
         for step, time in zip(sample_steps, sample_times):
             station_data = interpolation.interpolate_in_time(
-                main.data_step_times, station_field, time, main.t_minus
+                data_times, station_field, time, main.t_minus
             )
             for figure in plot_ground_maps(
                 time,

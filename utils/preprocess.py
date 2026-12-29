@@ -1,5 +1,6 @@
 import math
 import warnings
+from datetime import datetime, timedelta
 
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator
@@ -52,6 +53,27 @@ def check_pml_alpha_max(pml_alpha_max):
     """Warns if pml_alpha_max lies outside [1e-16, 1e-1]."""
     if not 1e-16 <= pml_alpha_max <= 1e-1:
         warnings.warn(f"pml_alpha_max = {pml_alpha_max} is outside [1e-16, 1e-1]", stacklevel=2)
+
+
+def check_window_on_data(
+    sample_seconds: np.ndarray, window_start: datetime, window_duration: float
+) -> None:
+    """Raise if the data have no sample at the start or at the end of the time window.
+
+    sample_seconds: time of every data sample, s after window_start.
+    """
+    for name, seconds in (("start", 0), ("end", window_duration)):
+        if np.any(sample_seconds == seconds):
+            continue
+        window_time = window_start + timedelta(seconds=seconds)
+        nearest = window_start + timedelta(
+            seconds=float(sample_seconds[np.abs(sample_seconds - seconds).argmin()])
+        )
+        raise ValueError(
+            f"the time window must start and end on a data sample, but its {name}, "
+            f"{window_time}, is not one (nearest sample: {nearest}). "
+            "Change storm_start_time or window_duration."
+        )
 
 
 def check_time_step(
