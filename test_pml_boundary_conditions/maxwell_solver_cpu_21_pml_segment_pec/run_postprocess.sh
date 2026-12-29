@@ -2,6 +2,7 @@
 clear
 
 set -e
-source "$HOME/Desktop/work/code/venv/bin/activate"
+cd "$(dirname "$0")"
+source ../../venv/bin/activate
 
-python -u "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_21_pml_segment_pec/solution_animation.py"
+python -u solution_animation.py

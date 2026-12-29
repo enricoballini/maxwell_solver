@@ -2,6 +2,7 @@
 clear
 
 set -e
-source "$HOME/Desktop/work/code/venv/bin/activate"
+cd "$(dirname "$0")"
+source ../../venv/bin/activate
 
-python -u "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_20_pml_alpha_sweep/pml_alpha_test.py"
+python -u pml_alpha_test.py

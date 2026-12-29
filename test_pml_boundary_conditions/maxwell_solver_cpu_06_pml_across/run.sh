@@ -2,8 +2,9 @@
 clear
 
 set -e
-source "$HOME/Desktop/work/code/venv/bin/activate"
+cd "$(dirname "$0")"
+source ../../venv/bin/activate
 
-python -u "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_06_pml_across/pml_across_gic_simulation.py"
-python "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_06_pml_across/gic_postprocess.py" pml_across
-python -u "$HOME/Desktop/work/code/maxwell_solver/test_pml_boundary_conditions/maxwell_solver_cpu_06_pml_across/line_convergence_test.py"
+python -u pml_across_gic_simulation.py
+python gic_postprocess.py pml_across
+python -u line_convergence_test.py

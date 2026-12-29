@@ -2,10 +2,9 @@
 set -e -o pipefail
 cd "$(dirname "$0")"
 
-venv_directory="$HOME/Desktop/work/code/venv"
+venv_directory="venv"
 
 if [ ! -e "$venv_directory" ]; then
-    mkdir -p "$(dirname "$venv_directory")"
     if ! python3 -m venv "$venv_directory"; then
         rm -rf "$venv_directory"
         python3 -m venv --without-pip "$venv_directory"
