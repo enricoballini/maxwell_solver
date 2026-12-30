@@ -23,4 +23,4 @@ cuda-toolkit[nvcc,cudart]==13.2.*
 # on HPsp it is in hpc/container_gpu.def.
 # cupy-cuda13x==14.2.0
 # Not installable with pip: ParaView (pvbatch, paraview and vtkmodules in the paraview_state.py scripts), NVIDIA driver (nvidia-smi),
-# LaTeX (text.usetex in the figure scripts), wget (case_22_IMAGE_magnetometers/download_IMAGE_magnetometer_data.sh).
+# LaTeX (text.usetex in the figure scripts), wget (case_25_IMAGE_magnetometers/download_IMAGE_magnetometer_data.sh).

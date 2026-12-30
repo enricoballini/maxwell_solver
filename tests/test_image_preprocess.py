@@ -1,4 +1,4 @@
-"""Preprocessing of case 22 on a made-up day: the quiet interval is found, the baseline of every
+"""Preprocessing of case 25 on a made-up day: the quiet interval is found, the baseline of every
 station is removed, and the written file reads back."""
 
 import os
@@ -10,7 +10,7 @@ import numpy as np
 
 case_folder = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "case_22_IMAGE_magnetometers",
+    "case_25_IMAGE_magnetometers",
 )
 sys.path.insert(0, case_folder)
 import preprocess
